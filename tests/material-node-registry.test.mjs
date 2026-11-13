@@ -256,7 +256,7 @@ test("new procedural and utility nodes evaluate deterministically", () => {
   const transform = registry.getMaterialNodeDefinition("transform2d");
   assert.deepEqual(
     transform.evaluate(context({ values: { scaleX: 2, scaleY: 3, offsetX: 0.1, offsetY: -0.2, rotation: 0 } })),
-    [0.1, 1.05, 0.5, 1],
+    [0.1, 1.05 - 1, 0.5, 1],
   );
 
   const math = registry.getMaterialNodeDefinition("math");

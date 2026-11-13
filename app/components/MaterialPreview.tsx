@@ -7,7 +7,7 @@ import {
   CubeTexture,
   DefaultRenderingPipeline,
   DirectionalLight,
-  DynamicTexture,
+  RawTexture,
   Engine,
   HemisphericLight,
   ImageProcessingConfiguration,
@@ -18,22 +18,20 @@ import {
   PBRMaterial,
   Plane,
   Scene,
-  SceneLoader,
   ShaderLanguage,
   ShadowGenerator,
   StandardMaterial,
   Texture,
-  TransformNode,
   Vector3,
 } from "@babylonjs/core";
-import "@babylonjs/loaders/FBX";
 import type {
   BaseTexture,
   MaterialDefines,
-  Node,
   UniformBuffer,
 } from "@babylonjs/core";
 import { useEffect, useRef, useState } from "react";
+import { createPreviewMesh, type PreviewMeshGroup } from "../core/preview-mesh";
+import { PREVIEW_SHAPE_LABELS } from "../core/material-types";
 import type { MaterialEvaluation } from "../core/material-evaluator";
 import type {
   MapGenerationSettings,
@@ -100,7 +98,7 @@ type TriPlanarTextures = {
 };
 
 type UploadedTexture = {
-  texture: DynamicTexture;
+  texture: RawTexture;
   pixels: Uint8ClampedArray;
 };
 
@@ -123,12 +121,14 @@ type UvTiling = 1 | 2 | 4;
 
 class TriPlanarPBRPlugin extends MaterialPluginBase {
   private readonly textures: TriPlanarTextures;
+  private readonly heightDepth: number;
 
-  constructor(material: PBRMaterial, textures: TriPlanarTextures) {
+  constructor(material: PBRMaterial, textures: TriPlanarTextures, heightDepth = 0) {
     // Babylon inspects custom shader code while a plugin is registered. Defer
     // registration until subclass state exists so getCustomCode can read it.
     super(material, "seamless-triplanar", 200, {}, false, false, true);
     this.textures = textures;
+    this.heightDepth = heightDepth;
     this._pluginManager._addPlugin(this);
     this._enable(true);
   }
@@ -212,13 +212,30 @@ class TriPlanarPBRPlugin extends MaterialPluginBase {
           return weights / max(weights.x + weights.y + weights.z, 0.00001);
         }
 
+        vec2 seamlessTriUv(vec2 uv, vec2 viewDirection) {
+          ${this.textures.normal && this.heightDepth > 0 ? `
+            float height = texture2D(triNormalSampler, uv).a;
+            return uv - ${this.heightDepth.toFixed(6)} * viewDirection * height;
+          ` : "return uv;"}
+        }
+
+        vec3 seamlessTriViewDirection() {
+          vec3 worldView = normalize(vEyePosition.xyz - vPositionW);
+          return vec3(
+            dot(worldView, normalize(triWorldAxisX)),
+            dot(worldView, normalize(triWorldAxisY)),
+            dot(worldView, normalize(triWorldAxisZ))
+          );
+        }
+
         vec4 seamlessTriSample(sampler2D map, vec3 position, vec3 surfaceNormal) {
           vec3 axisSign = step(vec3(0.0), surfaceNormal) * 2.0 - 1.0;
           vec3 weights = seamlessTriWeights(surfaceNormal);
           float scale = 0.72;
-          vec4 projectionX = texture2D(map, position.zy * vec2(axisSign.x, 1.0) * scale);
-          vec4 projectionY = texture2D(map, position.xz * vec2(axisSign.y, 1.0) * scale);
-          vec4 projectionZ = texture2D(map, position.xy * vec2(-axisSign.z, 1.0) * scale);
+          vec3 viewDirection = seamlessTriViewDirection();
+          vec4 projectionX = texture2D(map, seamlessTriUv(position.zy * vec2(axisSign.x, 1.0) * scale, viewDirection.zy * vec2(axisSign.x, 1.0)));
+          vec4 projectionY = texture2D(map, seamlessTriUv(position.xz * vec2(axisSign.y, 1.0) * scale, viewDirection.xz * vec2(axisSign.y, 1.0)));
+          vec4 projectionZ = texture2D(map, seamlessTriUv(position.xy * vec2(-axisSign.z, 1.0) * scale, viewDirection.xy * vec2(-axisSign.z, 1.0)));
           return projectionX * weights.x + projectionY * weights.y + projectionZ * weights.z;
         }
 
@@ -226,15 +243,17 @@ class TriPlanarPBRPlugin extends MaterialPluginBase {
           vec3 axisSign = step(vec3(0.0), surfaceNormal) * 2.0 - 1.0;
           vec3 weights = seamlessTriWeights(surfaceNormal);
           float scale = 0.72;
-          vec3 normalX = texture2D(map, position.zy * vec2(axisSign.x, 1.0) * scale).xyz * 2.0 - 1.0;
-          vec3 normalY = texture2D(map, position.xz * vec2(axisSign.y, 1.0) * scale).xyz * 2.0 - 1.0;
-          vec3 normalZ = texture2D(map, position.xy * vec2(-axisSign.z, 1.0) * scale).xyz * 2.0 - 1.0;
+          vec3 viewDirection = seamlessTriViewDirection();
+          vec3 normalX = texture2D(map, seamlessTriUv(position.zy * vec2(axisSign.x, 1.0) * scale, viewDirection.zy * vec2(axisSign.x, 1.0))).xyz * 2.0 - 1.0;
+          vec3 normalY = texture2D(map, seamlessTriUv(position.xz * vec2(axisSign.y, 1.0) * scale, viewDirection.xz * vec2(axisSign.y, 1.0))).xyz * 2.0 - 1.0;
+          vec3 normalZ = texture2D(map, seamlessTriUv(position.xy * vec2(-axisSign.z, 1.0) * scale, viewDirection.xy * vec2(-axisSign.z, 1.0))).xyz * 2.0 - 1.0;
           normalX.x *= axisSign.x;
           normalY.x *= axisSign.y;
           normalZ.x *= -axisSign.z;
-          normalX.z *= axisSign.x;
-          normalY.z *= axisSign.y;
-          normalZ.z *= axisSign.z;
+          // Whiteout blending preserves the mesh normal for a flat normal map.
+          normalX = vec3(normalX.xy + surfaceNormal.zy, normalX.z * surfaceNormal.x);
+          normalY = vec3(normalY.xy + surfaceNormal.xz, normalY.z * surfaceNormal.y);
+          normalZ = vec3(normalZ.xy + surfaceNormal.xy, normalZ.z * surfaceNormal.z);
           return normalize(
             normalX.zyx * weights.x +
             normalY.xzy * weights.y +
@@ -274,85 +293,11 @@ class TriPlanarPBRPlugin extends MaterialPluginBase {
   }
 }
 
-const PRIMARY_PREVIEW_MODEL = "/models/preview-ball.fbx";
-
-type PreviewMeshGroup = {
-  root: TransformNode;
-  meshes: Mesh[];
-};
-
 function applyMaterialToPreviewGroup(
   group: PreviewMeshGroup | null,
   material: PBRMaterial | StandardMaterial | null,
 ) {
   for (const mesh of group?.meshes ?? []) mesh.material = material;
-}
-
-function normalizeImportedPreviewRoot(root: TransformNode) {
-  root.computeWorldMatrix(true);
-  const bounds = root.getHierarchyBoundingVectors(true);
-  const size = bounds.max.subtract(bounds.min);
-  const largestDimension = Math.max(size.x, size.y, size.z);
-  if (largestDimension > 0) {
-    root.scaling.scaleInPlace(2.75 / largestDimension);
-  }
-  root.computeWorldMatrix(true);
-  const normalizedBounds = root.getHierarchyBoundingVectors(true);
-  root.position.subtractInPlace(
-    normalizedBounds.min.add(normalizedBounds.max).scale(0.5),
-  );
-  root.computeWorldMatrix(true);
-}
-
-async function createPrimaryPreviewMesh(scene: Scene) {
-  const result = await SceneLoader.ImportMeshAsync(
-    null,
-    "/models/",
-    "preview-ball.fbx",
-    scene,
-  );
-  const importedMeshes = result.meshes.filter(
-    (mesh): mesh is Mesh => mesh instanceof Mesh && mesh.getTotalVertices() > 0,
-  );
-  if (!importedMeshes.length) {
-    throw new Error(`${PRIMARY_PREVIEW_MODEL} did not contain a renderable mesh.`);
-  }
-
-  // Keep Babylon's FBX handedness-conversion root intact. Baking its negative-Z
-  // transform into a merged mesh can detach otherwise-correct source normals
-  // from the winding order chosen by the loader.
-  const root = new TransformNode("primary-preview-root", scene);
-  const importedNodes = new Set<Node>([
-    ...result.meshes,
-    ...result.transformNodes,
-  ]);
-  for (const node of importedNodes) {
-    if (!node.parent || !importedNodes.has(node.parent)) node.parent = root;
-  }
-  normalizeImportedPreviewRoot(root);
-  return { root, meshes: importedMeshes } satisfies PreviewMeshGroup;
-}
-
-async function createPreviewMesh(scene: Scene, shape: PreviewShape) {
-  if (shape === "cube") {
-    const mesh = MeshBuilder.CreateBox(
-      "preview-mesh",
-      { size: 2.45, faceUV: undefined },
-      scene,
-    );
-    mesh.rotation.y = Math.PI / 4;
-    return { root: mesh, meshes: [mesh] } satisfies PreviewMeshGroup;
-  }
-  if (shape === "plane") {
-    const mesh = MeshBuilder.CreateGround(
-      "preview-mesh",
-      { width: 3.25, height: 3.25, subdivisions: 64 },
-      scene,
-    );
-    mesh.position.y = 0.1;
-    return { root: mesh, meshes: [mesh] } satisfies PreviewMeshGroup;
-  }
-  return createPrimaryPreviewMesh(scene);
 }
 
 function pixelBuffersEqual(
@@ -367,20 +312,6 @@ function pixelBuffersEqual(
   return true;
 }
 
-function uploadTexturePixels(
-  texture: DynamicTexture,
-  pixels: Uint8ClampedArray,
-  width: number,
-  height: number,
-) {
-  texture.getContext().putImageData(
-    new ImageData(new Uint8ClampedArray(pixels), width, height),
-    0,
-    0,
-  );
-  texture.update(false);
-}
-
 function createTexture(
   scene: Scene,
   name: string,
@@ -388,21 +319,26 @@ function createTexture(
   width: number,
   height: number,
 ): UploadedTexture {
-  const texture = new DynamicTexture(
-    name,
-    { width, height },
+  // Height occupies alpha in the bump texture. A canvas premultiplies RGB by
+  // alpha, destroying normal vectors in black (zero-height) texels.
+  const texture = RawTexture.CreateRGBATexture(
+    pixels,
+    width,
+    height,
     scene,
     true,
+    false,
     Texture.TRILINEAR_SAMPLINGMODE,
   );
+  texture.name = name;
+  texture.gammaSpace = true;
   texture.wrapU = Texture.WRAP_ADDRESSMODE;
   texture.wrapV = Texture.WRAP_ADDRESSMODE;
   texture.anisotropicFilteringLevel = 16;
-  uploadTexturePixels(texture, pixels, width, height);
   return { texture, pixels };
 }
 
-function applyUvTiling(texture: DynamicTexture, tiling: UvTiling) {
+function applyUvTiling(texture: RawTexture, tiling: UvTiling) {
   texture.uScale = tiling;
   texture.vScale = tiling;
 }
@@ -421,8 +357,11 @@ function updateTexture(
   height: number,
 ) {
   if (!uploaded) return;
+  if (pixels.length !== width * height * 4) {
+    throw new Error("Preview texture dimensions do not match its pixel data.");
+  }
   if (!pixelBuffersEqual(uploaded.pixels, pixels)) {
-    uploadTexturePixels(uploaded.texture, pixels, width, height);
+    uploaded.texture.update(pixels);
   }
   uploaded.pixels = pixels;
 }
@@ -497,6 +436,7 @@ export function MaterialPreview({
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<Engine | null>(null);
+  const pipelineRef = useRef<DefaultRenderingPipeline | null>(null);
   const sceneRef = useRef<Scene | null>(null);
   const previewGroupRef = useRef<PreviewMeshGroup | null>(null);
   const groundRef = useRef<Mesh | null>(null);
@@ -514,6 +454,7 @@ export function MaterialPreview({
   const sceneSettingsRef = useRef(sceneSettings);
   const isPointerInteractingRef = useRef(false);
   const [fps, setFps] = useState(60);
+  const [modelError, setModelError] = useState<string | null>(null);
   const [mappingMode, setMappingMode] = useState<PreviewMappingMode>("uv");
 
   useEffect(() => {
@@ -574,6 +515,7 @@ export function MaterialPreview({
     pipeline.bloomThreshold = 0.92;
     pipeline.bloomWeight = 0.1;
     pipeline.bloomKernel = 40;
+    pipelineRef.current = pipeline;
 
     const keyLight = new DirectionalLight(
       "key-light",
@@ -679,10 +621,13 @@ export function MaterialPreview({
       canvas.removeEventListener("pointerdown", beginPointerInteraction);
       window.removeEventListener("pointerup", endPointerInteraction);
       window.removeEventListener("pointercancel", endPointerInteraction);
+      previewGroupRef.current?.dispose();
+      previewGroupRef.current = null;
       scene.dispose();
       engine.dispose();
       sceneRef.current = null;
       engineRef.current = null;
+      pipelineRef.current = null;
       shadowRef.current = null;
       groundRef.current = null;
       groundMaterialRef.current = null;
@@ -701,19 +646,26 @@ export function MaterialPreview({
     const scene = sceneRef.current;
     if (!scene) return;
     let cancelled = false;
+    const camera = scene.activeCamera;
+    if (camera instanceof ArcRotateCamera) {
+      camera.beta = shape === "plane" ? Math.PI / 4 : Math.PI / 2.25;
+      camera.inertialBetaOffset = 0;
+    }
     for (const mesh of previewGroupRef.current?.meshes ?? []) {
       shadowRef.current?.removeShadowCaster(mesh);
     }
     if (mirrorTextureRef.current) mirrorTextureRef.current.renderList = [];
-    previewGroupRef.current?.root.dispose(false, true);
+    // The material and GPU textures are reused by the replacement mesh.
+    previewGroupRef.current?.dispose();
     previewGroupRef.current = null;
 
     void createPreviewMesh(scene, shape)
       .then((group) => {
         if (cancelled || scene.isDisposed) {
-          group.root.dispose(false, true);
+          group.dispose();
           return;
         }
+        setModelError(null);
         for (const mesh of group.meshes) {
           mesh.material = materialRef.current;
           shadowRef.current?.addShadowCaster(mesh, true);
@@ -722,11 +674,13 @@ export function MaterialPreview({
         if (mirrorTextureRef.current) {
           mirrorTextureRef.current.renderList = group.meshes;
         }
+        group.root.setEnabled(true);
         previewGroupRef.current = group;
       })
       .catch((error: unknown) => {
         if (cancelled || scene.isDisposed) return;
-        console.error("Unable to load the primary preview model.", error);
+        console.error(`Unable to load the ${PREVIEW_SHAPE_LABELS[shape]} preview model.`, error);
+        setModelError(`${PREVIEW_SHAPE_LABELS[shape]} could not load. Showing a sphere.`);
         const fallback = MeshBuilder.CreateSphere(
           "preview-mesh-fallback",
           { diameter: 2.75, segments: 96 },
@@ -738,7 +692,7 @@ export function MaterialPreview({
         if (mirrorTextureRef.current) {
           mirrorTextureRef.current.renderList = [fallback];
         }
-        previewGroupRef.current = { root: fallback, meshes: [fallback] };
+        previewGroupRef.current = { root: fallback, meshes: [fallback], dispose: () => fallback.dispose(false, false) };
       });
 
     return () => {
@@ -787,6 +741,16 @@ export function MaterialPreview({
   useEffect(() => {
     if (groundRef.current) groundRef.current.isVisible = showGrid;
   }, [showGrid]);
+
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const beauty = channel === "material";
+    scene.imageProcessingConfiguration.toneMappingEnabled = beauty;
+    scene.imageProcessingConfiguration.exposure = beauty ? 1.08 : 1;
+    scene.imageProcessingConfiguration.contrast = beauty ? 1.16 : 1;
+    if (pipelineRef.current) pipelineRef.current.bloomEnabled = beauty;
+  }, [channel]);
 
   const previewAlbedo =
     channel === "material" || channel === "baseColor" ? evaluation.albedo : null;
@@ -1016,11 +980,11 @@ export function MaterialPreview({
           triPlanarTextures.orm = orm.texture;
         } else {
           applyUvTiling(orm.texture, uvTiling);
-        pbr.metallicTexture = orm.texture;
-        pbr.useAmbientOcclusionFromMetallicTextureRed = true;
-        pbr.useRoughnessFromMetallicTextureAlpha = false;
-        pbr.useRoughnessFromMetallicTextureGreen = true;
-        pbr.useMetallnessFromMetallicTextureBlue = true;
+          pbr.metallicTexture = orm.texture;
+          pbr.useAmbientOcclusionFromMetallicTextureRed = true;
+          pbr.useRoughnessFromMetallicTextureAlpha = false;
+          pbr.useRoughnessFromMetallicTextureGreen = true;
+          pbr.useMetallnessFromMetallicTextureBlue = true;
         }
         if (materialNormalEnabled || materialHeightEnabled) {
           const normal = createTexture(
@@ -1056,11 +1020,12 @@ export function MaterialPreview({
           }
         }
       } else {
+        pbr.unlit = true;
         pbr.metallic = 0;
         pbr.roughness = 0.76;
       }
       if (mappingMode === "triplanar") {
-        new TriPlanarPBRPlugin(pbr, triPlanarTextures);
+        new TriPlanarPBRPlugin(pbr, triPlanarTextures, materialHeightDepth);
       }
       pbr.environmentIntensity = 0.9;
       pbr.directIntensity = 1.08;
@@ -1276,7 +1241,7 @@ export function MaterialPreview({
       <div className="material-preview__badges" aria-hidden="true">
         <span>{previewResolutionLabel(evaluation.width, evaluation.height)} PREVIEW</span>
         <span>{fps} FPS</span>
-        {shape === "sphere" ? (
+        {shape !== "cube" && shape !== "plane" ? (
           <span>{mappingMode === "uv" ? "MODEL UVS" : "SEAMLESS TRI-PLANAR"}</span>
         ) : null}
         {channel !== "material" && !mapSettings[channel].enabled ? <span>MAP OFF</span> : null}
@@ -1313,7 +1278,9 @@ export function MaterialPreview({
           </label>
         ) : null}
       </div>
-      <div className="material-preview__hint">Drag to orbit · Scroll to zoom</div>
+      <div className="material-preview__hint" role={modelError ? "status" : undefined}>
+        {modelError ?? `${PREVIEW_SHAPE_LABELS[shape]} · Drag to orbit · Scroll to zoom`}
+      </div>
     </div>
   );
 }

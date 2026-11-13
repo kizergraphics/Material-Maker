@@ -19,7 +19,7 @@ import {
   getPersistentGeneratedMaps,
   storePersistentGeneratedMaps,
 } from "./generated-map-cache";
-import type { MaterialProject } from "./material-types";
+import { usesMaterialGraph, type MaterialProject } from "./material-types";
 import {
   generateDerivedMap,
   generatePreparedMaps,
@@ -267,19 +267,19 @@ export function useMaterialEvaluation(
   const generationIdRef = useRef(0);
   const workerRef = useRef<GenerationWorkerState | null>(null);
   const workerDisabledRef = useRef(false);
-  const hasTextureMapNodes = project.nodes.some(
-    (node) => node.data.kind === "textureMap",
-  );
+  const useSourceGraph = usesMaterialGraph(project);
   const sourceEvaluationReady =
     sourceEvaluationState?.source === project.sourceTexture;
   const evaluation =
-    sourceEvaluationState?.evaluation ?? emptyGraphEvaluation;
+    sourceEvaluationReady && sourceEvaluationState
+      ? sourceEvaluationState.evaluation
+      : emptyGraphEvaluation;
   const sourceGraphResult = useGraphMaterialEvaluation(
     { nodes: project.nodes, edges: project.edges },
     maxEdge,
     Boolean(
       project.sourceTexture &&
-        hasTextureMapNodes &&
+        useSourceGraph &&
         sourceEvaluationReady,
     ),
     sourceEvaluationReady ? evaluation : undefined,
@@ -683,7 +683,7 @@ export function useMaterialEvaluation(
     return { ...graphResult, sourceEvaluation: undefined };
   }
 
-  if (hasTextureMapNodes && sourceEvaluationReady) {
+  if (useSourceGraph && sourceEvaluationReady) {
     return {
       evaluation: sourceGraphResult.evaluation,
       sourceEvaluation: evaluation,
@@ -694,7 +694,7 @@ export function useMaterialEvaluation(
 
   return {
     evaluation,
-    sourceEvaluation: evaluation,
+    sourceEvaluation: sourceEvaluationReady ? evaluation : undefined,
     isGenerating,
     error,
   };

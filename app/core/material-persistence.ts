@@ -25,6 +25,9 @@ import {
   DEFAULT_MAP_SETTINGS,
   DEFAULT_PREVIEW_SCENE_SETTINGS,
   PROJECT_SCHEMA_VERSION,
+  PREVIEW_SHAPES,
+  DEFAULT_PREVIEW_SHAPE,
+  usesMaterialGraph,
   type MaterialPackManifest,
   type MaterialProject,
   type PreviewSceneSettings,
@@ -198,7 +201,9 @@ const projectSchema = z.object({
   nodes: z.array(graphNodeSchema).max(1000),
   edges: z.array(graphEdgeSchema).max(3000),
   preview: z.object({
-    shape: z.enum(["sphere", "cube", "plane"]),
+    shape: z.enum([...PREVIEW_SHAPES, "display", "unreal"]).transform((shape) =>
+      shape === "display" || shape === "unreal" ? DEFAULT_PREVIEW_SHAPE : shape,
+    ),
     channel: z.union([
       z.literal("material"),
       z.enum(MATERIAL_TEXTURE_CHANNELS),
@@ -449,7 +454,7 @@ function evaluateGeneratedTextureGraph(
   generated: MaterialEvaluation,
   maxEdge: number,
 ) {
-  return project.nodes.some((node) => node.data.kind === "textureMap")
+  return usesMaterialGraph(project)
     ? evaluateMaterial(project, maxEdge, generated)
     : generated;
 }

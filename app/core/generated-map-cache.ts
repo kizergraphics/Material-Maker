@@ -9,7 +9,7 @@ import type {
 } from "./material-types";
 
 const CACHE_FORMAT_VERSION = 1;
-const GENERATION_ALGORITHM_VERSION = 1;
+const GENERATION_ALGORITHM_VERSION = 2;
 const MAX_PERSISTENT_CACHE_ENTRIES = 3;
 const MAX_CACHE_ENTRY_BYTES = 128 * 1024 * 1024;
 

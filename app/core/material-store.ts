@@ -19,6 +19,8 @@ import {
 } from "./material-node-registry";
 import {
   DEFAULT_MAP_SETTINGS,
+  updateGeneratedMapSettings,
+  DEFAULT_PREVIEW_SHAPE,
   DEFAULT_PREVIEW_SCENE_SETTINGS,
   PROJECT_SCHEMA_VERSION,
   createStarterProject,
@@ -94,7 +96,7 @@ type MaterialStore = {
 };
 
 const emptyPreview: PreviewSettings = {
-  shape: "sphere",
+  shape: DEFAULT_PREVIEW_SHAPE,
   channel: "material",
   showGrid: true,
   autoRotate: true,
@@ -404,45 +406,16 @@ export const useMaterialStore = create<MaterialStore>((set, get) => ({
     }),
 
   updateMapSettings: (map, values) =>
-    set((state) => {
-      const generatedNodeId = `generated-map-${map}`;
-      const generatedNodeExists = state.nodes.some((node) => node.id === generatedNodeId);
-      const enabled = values.enabled;
-      let nextNodes = state.nodes;
-      let nextEdges = state.edges;
-      if (generatedNodeExists && typeof enabled === "boolean") {
-        nextNodes = state.nodes.map((node) =>
-          node.id === generatedNodeId
-            ? { ...node, data: { ...node.data, values: { ...node.data.values, enabled } } }
-            : node,
-        );
-        nextEdges = state.edges.filter((edge) => edge.id !== `generated-map-edge-${map}`);
-        const output = state.nodes.find((node) => node.data.kind === "output");
-        if (enabled && output) {
-          nextEdges = [...nextEdges, {
-            id: `generated-map-edge-${map}`,
-            source: generatedNodeId,
-            sourceHandle: "out",
-            target: output.id,
-            targetHandle: map,
-          }];
-        }
-      }
-      return {
-        nodes: nextNodes,
-        edges: nextEdges,
-        mapSettings: {
-          ...state.mapSettings,
-          [map]: { ...state.mapSettings[map], ...values },
-        },
-      };
-    }),
+    set((state) => updateGeneratedMapSettings(state, map, values)),
 
-  resetMapSettings: () =>
-    set((state) => ({
-      ...withCheckpoint(state),
-      mapSettings: structuredClone(DEFAULT_MAP_SETTINGS),
-    })),
+  resetMapSettings: () => set((state) => {
+    const maps = Object.keys(DEFAULT_MAP_SETTINGS) as TextureMapChannel[];
+    const reset = maps.reduce(
+      (current, map) => updateGeneratedMapSettings(current, map, DEFAULT_MAP_SETTINGS[map]),
+      { nodes: state.nodes, edges: state.edges, mapSettings: state.mapSettings },
+    );
+    return { ...withCheckpoint(state), ...reset };
+  }),
 
   setExportResolution: (exportResolution) => set({ exportResolution }),
 

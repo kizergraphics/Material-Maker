@@ -61,6 +61,8 @@ Open `http://localhost:3000` for the studio or `http://localhost:3000/viewer` fo
 3. Select a map card or preview channel to tune it independently. Metallic defaults to a dielectric value because metal cannot be identified reliably from color alone.
 4. Choose **Send maps to graph** to continue procedurally, download individual PNGs, or select **Bake & export** to create an `.mmpack`.
 
+The **Unity Inspector sphere** preview uses the `sphere` mesh from `Previews/PreviewMaterials.fbx` in Unity 6000.3.18f1, loaded through the [Unity Material Inspector’s editor resource path](https://github.com/Unity-Technologies/UnityCsReference/blob/master/Editor/Mono/Inspector/MaterialEditor.cs#L2382-L2396).
+
 ## Windows launcher
 
 The local Windows launcher installs dependencies, creates an optimized build when project files change, and opens Forge in a dedicated browser window. Closing that window also stops the local service.

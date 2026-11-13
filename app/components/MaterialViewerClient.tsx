@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Aperture,
   ArrowLeft,
   Box,
   Check,
@@ -39,8 +40,11 @@ import { useMaterialEvaluation } from "../core/use-material-evaluation";
 import { getMaterialNodeDefinition } from "../core/material-node-registry";
 import {
   DEFAULT_MAP_SETTINGS,
+  DEFAULT_PREVIEW_SHAPE,
+  PREVIEW_SHAPE_LABELS,
   DEFAULT_PREVIEW_SCENE_SETTINGS,
   createStarterProject,
+  updateGeneratedMapSettings,
   type MapGenerationSettings,
   type MaterialGraphNode,
   type MaterialProject,
@@ -221,7 +225,7 @@ export function MaterialViewerClient() {
   );
   const [project, setProject] = useState<MaterialProject>(() => createStarterProject());
   const [channel, setChannel] = useState<PreviewChannel>("material");
-  const [shape, setShape] = useState<PreviewShape>("sphere");
+  const [shape, setShape] = useState<PreviewShape>(DEFAULT_PREVIEW_SHAPE);
   const [showGrid, setShowGrid] = useState(true);
   const [autoRotate, setAutoRotate] = useState(true);
   const [dragging, setDragging] = useState(false);
@@ -368,10 +372,7 @@ export function MaterialViewerClient() {
     setProject((current) => ({
       ...current,
       updatedAt: new Date().toISOString(),
-      mapSettings: {
-        ...current.mapSettings,
-        [map]: { ...current.mapSettings[map], ...values },
-      } as MapGenerationSettings,
+      ...updateGeneratedMapSettings(current, map, values),
     }));
     setNotice("Map updated in the viewer");
   };
@@ -527,8 +528,9 @@ export function MaterialViewerClient() {
               ["sphere", Circle],
               ["cube", Box],
               ["plane", Square],
+              ["unity", Aperture],
             ] as Array<[PreviewShape, typeof Circle]>).map(([id, Icon]) => (
-              <button key={id} className={shape === id ? "is-active" : ""} onClick={() => setShape(id)} aria-label={`Use ${id} preview`}><Icon size={15} /></button>
+              <button key={id} className={shape === id ? "is-active" : ""} onClick={() => setShape(id)} aria-pressed={shape === id} aria-label={`Use ${PREVIEW_SHAPE_LABELS[id]} preview`} title={PREVIEW_SHAPE_LABELS[id]}><Icon size={15} /></button>
             ))}
           </div>
           <span />

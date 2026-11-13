@@ -145,6 +145,51 @@ const {
   getExportDimensions,
 } = materialTypesImport.module;
 
+test("image-backed projects use a connected procedural graph without generated map nodes", () => {
+  const { createStarterProject, usesMaterialGraph } = materialTypesImport.module;
+  const project = createStarterProject();
+  assert.equal(usesMaterialGraph(project), false);
+  project.edges.push({ id: "custom-color", source: "color", target: project.nodes[0].id, targetHandle: "baseColor" });
+  assert.equal(usesMaterialGraph(project), true);
+});
+
+test("toggling a generated map preserves a custom output connection", () => {
+  const { createStarterProject, updateGeneratedMapSettings } = materialTypesImport.module;
+  const project = createStarterProject();
+  project.nodes.push({ id: "generated-map-height", data: { kind: "textureMap", values: { mapChannel: "height", enabled: true } } });
+  const target = project.nodes[0].id;
+  const custom = { id: "custom-height", source: "noise", target, targetHandle: "height" };
+  project.edges.push(custom);
+  const disabled = updateGeneratedMapSettings(project, "height", { enabled: false });
+  assert.equal(disabled.nodes[1].data.values.enabled, false);
+  const enabled = updateGeneratedMapSettings(disabled, "height", { enabled: true });
+  assert.equal(enabled.nodes[1].data.values.enabled, true);
+  assert.deepEqual(enabled.edges, [custom]);
+});
+
+test("new projects default to the original model and current preview selections survive pack roundtrip", async () => {
+  const { createStarterProject, PREVIEW_SHAPES } = materialTypesImport.module;
+  assert.equal(createStarterProject().preview.shape, "sphere");
+  for (const shape of PREVIEW_SHAPES) {
+    const project = createStarterProject();
+    project.preview.shape = shape;
+    const stored = prepareProjectForStorage(project);
+    assert.equal(stored.preview.shape, shape);
+    const pack = await createMaterialPack(project);
+    const imported = await importMaterialPack(asPackFile(new Uint8Array(await pack.blob.arrayBuffer())));
+    assert.equal(imported.preview.shape, shape);
+  }
+});
+
+test("saved materials using removed preview models open with the original model", () => {
+  const { createStarterProject } = materialTypesImport.module;
+  for (const shape of ["display", "unreal"]) {
+    const project = createStarterProject();
+    project.preview.shape = shape;
+    assert.equal(prepareProjectForStorage(project).preview.shape, "sphere");
+  }
+});
+
 test("export dimensions preserve aspect ratio and identify upscaling", () => {
   const wideSource = { width: 1500, height: 997 };
   const smallSource = { width: 512, height: 512 };

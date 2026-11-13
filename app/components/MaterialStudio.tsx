@@ -13,6 +13,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
+  Aperture,
   BoxIcon,
   BookOpen,
   Check,
@@ -93,6 +94,8 @@ import {
 } from "../core/material-node-registry";
 import {
   createStarterProject,
+  PREVIEW_SHAPES,
+  PREVIEW_SHAPE_LABELS,
   getExportDimensions,
   type ExportResolution,
   type MaterialGraphNode,
@@ -128,6 +131,7 @@ const shapeIcons: Record<PreviewShape, typeof Circle> = {
   sphere: Circle,
   cube: BoxIcon,
   plane: Square,
+  unity: Aperture,
 };
 
 const generatedMapChannels: TextureMapChannel[] = [
@@ -196,6 +200,7 @@ function createMapThumbnails(evaluation: MaterialEvaluation) {
 type GraphThumbnailCacheEntry = {
   signature: string;
   pixels?: Uint8ClampedArray;
+  sourceEvaluation?: MaterialEvaluation;
   width: number;
   height: number;
   thumbnail: string;
@@ -250,6 +255,7 @@ function planGraphNodeThumbnails(
   nodes: MaterialGraphNode[],
   edges: MaterialProject["edges"],
   evaluation: MaterialEvaluation,
+  sourceEvaluation: MaterialEvaluation | undefined,
   cache: Map<string, GraphThumbnailCacheEntry>,
 ) {
   const nodesById = new Map(nodes.map((node) => [node.id, node]));
@@ -266,31 +272,33 @@ function planGraphNodeThumbnails(
     const mapChannel = node.data.values.mapChannel;
     if (
       node.data.kind === "textureMap" &&
+      node.data.values.enabled !== false &&
+      sourceEvaluation &&
       mapChannel &&
       generatedMapChannels.includes(mapChannel)
     ) {
-      const pixels = pixelsForChannel(evaluation, mapChannel);
+      const pixels = pixelsForChannel(sourceEvaluation, mapChannel);
       const signature = `generated:${mapChannel}`;
       const cached = cache.get(node.id);
       if (
         cached?.signature === signature &&
         cached.pixels === pixels &&
-        cached.width === evaluation.width &&
-        cached.height === evaluation.height
+        cached.width === sourceEvaluation.width &&
+        cached.height === sourceEvaluation.height
       ) {
         thumbnails[node.id] = cached.thumbnail;
         continue;
       }
       const thumbnail = createThumbnail(
         pixels,
-        evaluation.width,
-        evaluation.height,
+        sourceEvaluation.width,
+        sourceEvaluation.height,
       );
       cache.set(node.id, {
         signature,
         pixels,
-        width: evaluation.width,
-        height: evaluation.height,
+        width: sourceEvaluation.width,
+        height: sourceEvaluation.height,
         thumbnail,
       });
       thumbnails[node.id] = thumbnail;
@@ -332,7 +340,7 @@ function planGraphNodeThumbnails(
       signatures,
     );
     const cached = cache.get(node.id);
-    if (cached?.signature === signature) {
+    if (cached?.signature === signature && cached.sourceEvaluation === sourceEvaluation) {
       thumbnails[node.id] = cached.thumbnail;
       continue;
     }
@@ -834,7 +842,8 @@ function StudioWorkspace() {
       const plan = planGraphNodeThumbnails(
         nodes,
         edges,
-        mapLabEvaluation,
+        evaluation,
+        sourceEvaluation,
         graphThumbnailCacheRef.current,
       );
       if (!plan.pending.length) {
@@ -890,6 +899,7 @@ function StudioWorkspace() {
               const thumbnail = createThumbnail(pixels, 64, 64);
               graphThumbnailCacheRef.current.set(nodeId, {
                 signature,
+                sourceEvaluation,
                 width: 64,
                 height: 64,
                 thumbnail,
@@ -912,7 +922,7 @@ function StudioWorkspace() {
     };
   }, [
     edges,
-    mapLabEvaluation,
+    evaluation,
     nodes,
     sourceEvaluation,
     workspaceView,
@@ -1578,15 +1588,16 @@ function StudioWorkspace() {
               <h2>Preview</h2>
             </div>
             <div className="shape-picker" aria-label="Preview mesh">
-              {(["sphere", "cube", "plane"] as PreviewShape[]).map((shape) => {
+              {PREVIEW_SHAPES.map((shape) => {
                 const ShapeIcon = shapeIcons[shape];
                 return (
                   <button
                     key={shape}
                     className={preview.shape === shape ? "is-active" : ""}
                     onClick={() => setShape(shape)}
-                    aria-label={`Preview on ${shape}`}
-                    title={`Preview on ${shape}`}
+                    aria-label={`Preview on ${PREVIEW_SHAPE_LABELS[shape]}`}
+                    aria-pressed={preview.shape === shape}
+                    title={`Preview on ${PREVIEW_SHAPE_LABELS[shape]}`}
                   ><ShapeIcon size={14} /></button>
                 );
               })}

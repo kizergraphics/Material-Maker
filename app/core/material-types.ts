@@ -16,7 +16,15 @@ export type {
 
 export const PROJECT_SCHEMA_VERSION = 4 as const;
 
-export type PreviewShape = "sphere" | "cube" | "plane";
+export const PREVIEW_SHAPES = ["sphere", "cube", "plane", "unity"] as const;
+export type PreviewShape = (typeof PREVIEW_SHAPES)[number];
+export const DEFAULT_PREVIEW_SHAPE: PreviewShape = "sphere";
+export const PREVIEW_SHAPE_LABELS: Record<PreviewShape, string> = {
+  sphere: "Original model",
+  cube: "Cube",
+  plane: "Plane",
+  unity: "Unity Inspector sphere",
+};
 export type PreviewChannel = "material" | TextureMapChannel;
 
 export interface PreviewLightSettings {
@@ -150,6 +158,40 @@ export type MaterialNodeData = Record<string, unknown> & {
 export type MaterialGraphNode = Node<MaterialNodeData, "materialNode">;
 export type MaterialGraphEdge = Edge;
 
+export function usesMaterialGraph({ nodes, edges }: { nodes: MaterialGraphNode[]; edges: MaterialGraphEdge[] }) {
+  const output = nodes.find((node) => node.data.kind === "output");
+  return nodes.some((node) => node.data.kind === "textureMap") ||
+    edges.some((edge) => edge.target === output?.id);
+}
+
+export function updateGeneratedMapSettings(
+  state: Pick<MaterialProject, "nodes" | "edges" | "mapSettings">,
+  map: TextureMapChannel,
+  values: Record<string, number | boolean>,
+) {
+  const mapSettings = {
+    ...state.mapSettings,
+    [map]: { ...state.mapSettings[map], ...values },
+  };
+  const generatedNodeId = `generated-map-${map}`;
+  const generatedEdgeId = `generated-map-edge-${map}`;
+  const { enabled } = values;
+  const generatedNode = state.nodes.find((node) => node.id === generatedNodeId && node.data.kind === "textureMap");
+  if (typeof enabled !== "boolean" || !generatedNode || (generatedNode.data.values.enabled !== false) === enabled) {
+    return { nodes: state.nodes, edges: state.edges, mapSettings };
+  }
+
+  const nodes = state.nodes.map((node) => node === generatedNode
+    ? { ...node, data: { ...node.data, values: { ...node.data.values, enabled } } }
+    : node);
+  const edges = state.edges.filter((edge) => edge.id !== generatedEdgeId);
+  const output = state.nodes.find((node) => node.data.kind === "output");
+  if (enabled && output && !edges.some((edge) => edge.target === output.id && edge.targetHandle === map)) {
+    edges.push({ id: generatedEdgeId, source: generatedNodeId, sourceHandle: "out", target: output.id, targetHandle: map });
+  }
+  return { nodes, edges, mapSettings };
+}
+
 export interface PreviewSettings {
   shape: PreviewShape;
   channel: PreviewChannel;
@@ -203,7 +245,7 @@ export function createStarterProject(): MaterialProject {
     ],
     edges: [],
     preview: {
-      shape: "sphere",
+      shape: DEFAULT_PREVIEW_SHAPE,
       channel: "material",
       showGrid: true,
       autoRotate: true,

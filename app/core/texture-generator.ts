@@ -99,12 +99,12 @@ function boxBlur(
   for (let y = 0; y < height; y += 1) {
     let sum = 0;
     for (let offset = -amount; offset <= amount; offset += 1) {
-      const x = (offset + width) % width;
+      const x = ((offset % width) + width) % width;
       sum += input[y * width + x];
     }
     for (let x = 0; x < width; x += 1) {
       horizontal[y * width + x] = sum / diameter;
-      const removeX = (x - amount + width) % width;
+      const removeX = (((x - amount) % width) + width) % width;
       const addX = (x + amount + 1) % width;
       sum += input[y * width + addX] - input[y * width + removeX];
     }
@@ -113,12 +113,12 @@ function boxBlur(
   for (let x = 0; x < width; x += 1) {
     let sum = 0;
     for (let offset = -amount; offset <= amount; offset += 1) {
-      const y = (offset + height) % height;
+      const y = ((offset % height) + height) % height;
       sum += horizontal[y * width + x];
     }
     for (let y = 0; y < height; y += 1) {
       result[y * width + x] = sum / diameter;
-      const removeY = (y - amount + height) % height;
+      const removeY = (((y - amount) % height) + height) % height;
       const addY = (y + amount + 1) % height;
       sum += horizontal[addY * width + x] - horizontal[removeY * width + x];
     }
@@ -302,7 +302,7 @@ export function generateDerivedMap(
         nz /= length;
         normal[offset] = Math.round((nx * 0.5 + 0.5) * 255);
         normal[offset + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-        normal[offset + 2] = Math.round(nz * 255);
+        normal[offset + 2] = Math.round((nz * 0.5 + 0.5) * 255);
         normal[offset + 3] = 255;
       }
     }

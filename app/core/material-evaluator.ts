@@ -31,10 +31,11 @@ const clamp = (value: number, min = 0, max = 1) =>
   Math.min(max, Math.max(min, value));
 
 const DEFAULT_SAMPLE: MaterialNodeSample = [0.5, 0.5, 0.5, 1];
+const FLAT_NORMAL: MaterialNodeSample = [0.5, 0.5, 1, 1];
 const TEXTURE_FALLBACKS: Record<TextureMapChannel, MaterialNodeSample> = {
   baseColor: DEFAULT_SAMPLE,
   height: DEFAULT_SAMPLE,
-  normal: [0.5, 0.5, 1, 1],
+  normal: FLAT_NORMAL,
   roughness: [0.6, 0.6, 0.6, 1],
   metallic: [0, 0, 0, 1],
   ao: [1, 1, 1, 1],
@@ -218,15 +219,16 @@ function sampleTextureMap(
     return TEXTURE_FALLBACKS[channel];
   }
   const pixels = pixelsForTextureChannel(evaluation, channel);
-  const wrappedU = ((u % 1) + 1) % 1;
-  const wrappedV = ((v % 1) + 1) % 1;
+  const wrappedU = u - Math.floor(u);
+  const wrappedV = v - Math.floor(v);
+  // A texel coordinate computed as x / width can round just below x on non-power-of-two maps.
   const x = Math.min(
     evaluation.width - 1,
-    Math.floor(wrappedU * evaluation.width),
+    Math.floor(wrappedU * evaluation.width + 1e-9),
   );
   const y = Math.min(
     evaluation.height - 1,
-    Math.floor(wrappedV * evaluation.height),
+    Math.floor(wrappedV * evaluation.height + 1e-9),
   );
   const offset = (y * evaluation.width + x) * 4;
   if (offset + 3 >= pixels.length) return TEXTURE_FALLBACKS[channel];
@@ -247,6 +249,13 @@ function writePixel(
   target[offset + 1] = Math.round(clamp(color[1]) * 255);
   target[offset + 2] = Math.round(clamp(color[2]) * 255);
   target[offset + 3] = Math.round(clamp(color[3]) * 255);
+}
+
+function normalFromHeight(left: number, right: number, down: number, up: number, strength: number): MaterialNodeSample {
+  const nx = (clamp(left) - clamp(right)) * strength * 2;
+  const ny = (clamp(down) - clamp(up)) * strength * 2;
+  const length = Math.hypot(nx, ny, 1);
+  return [nx / length * 0.5 + 0.5, ny / length * 0.5 + 0.5, 0.5 / length + 0.5, 1];
 }
 
 export function evaluateMaterial(
@@ -388,22 +397,15 @@ export function evaluateMaterial(
       }
 
       if (normalHeightSource) {
-        let nx = (normalHeightL - normalHeightR) * normalStrength * 2;
-        let ny = (normalHeightD - normalHeightU) * normalStrength * 2;
-        let nz = 1;
-        const length = Math.hypot(nx, ny, nz) || 1;
-        nx /= length;
-        ny /= length;
-        nz /= length;
-        writePixel(normal, offset, [nx * 0.5 + 0.5, ny * 0.5 + 0.5, nz, 1]);
+        writePixel(normal, offset, normalFromHeight(normalHeightL, normalHeightR, normalHeightD, normalHeightU, normalStrength));
       } else if (normalSource) {
         writePixel(
           normal,
           offset,
-          sampleEvaluatedSource(evaluated, normalSource),
+          sampleEvaluatedSource(evaluated, normalSource, FLAT_NORMAL),
         );
       } else {
-        writePixel(normal, offset, [0.5, 0.5, 1, 1]);
+        writePixel(normal, offset, FLAT_NORMAL);
       }
 
       const roughnessSample = sampleScalar(evaluated, roughnessSource, 0.6);
@@ -548,14 +550,7 @@ export function evaluateNodeMap(
         evaluatePlanAt(plan, u, (v + step) % 1, textureInputs),
         heightSource,
       )[0];
-      let nx = (heightL - heightR) * normalStrength * 2;
-      let ny = (heightD - heightU) * normalStrength * 2;
-      let nz = 1;
-      const length = Math.hypot(nx, ny, nz) || 1;
-      nx /= length;
-      ny /= length;
-      nz /= length;
-      writePixel(pixels, offset, [nx * 0.5 + 0.5, ny * 0.5 + 0.5, nz, 1]);
+      writePixel(pixels, offset, normalFromHeight(heightL, heightR, heightD, heightU, normalStrength));
     }
   }
 

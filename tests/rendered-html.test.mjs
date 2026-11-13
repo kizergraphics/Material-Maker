@@ -185,7 +185,7 @@ test("keeps persistence local and creates only the PBR output node", async () =>
   assert.match(preview, /anisotropicFilteringLevel = 16/);
   assert.match(
     preview,
-    /new DynamicTexture\([\s\S]*?true,[\s\S]*?Texture\.TRILINEAR_SAMPLINGMODE/,
+    /RawTexture\.CreateRGBATexture\([\s\S]*?true,[\s\S]*?false,[\s\S]*?Texture\.TRILINEAR_SAMPLINGMODE/,
   );
   assert.match(preview, /applyUvTiling\(albedo\.texture, uvTiling\)/);
   assert.match(
@@ -207,13 +207,14 @@ test("keeps persistence local and creates only the PBR output node", async () =>
     /super\(material,\s*"seamless-triplanar",\s*200,\s*\{\},\s*false,\s*false,\s*true\);[\s\S]*this\.textures = textures;[\s\S]*this\._pluginManager\._addPlugin\(this\);[\s\S]*this\._enable\(true\);/,
   );
   assert.match(preview, /SEAMLESS TRI-PLANAR/);
-  assert.match(preview, /preview-ball\.fbx/);
-  assert.match(preview, /SceneLoader\.ImportMeshAsync/);
-  assert.match(preview, /primary-preview-root/);
+  const previewMesh = await readFile(new URL("../app/core/preview-mesh.ts", import.meta.url), "utf8");
+  assert.match(previewMesh, /preview-ball\.fbx/);
+  assert.match(previewMesh, /LoadAssetContainerAsync/);
+  assert.match(previewMesh, /primary-preview-root/);
   assert.doesNotMatch(preview, /Mesh\.MergeMeshes/);
   assert.doesNotMatch(preview, /createPoleFreeSphere/);
   assert.match(preview, /pixelBuffersEqual/);
-  assert.match(preview, /uploadTexturePixels/);
+  assert.match(preview, /uploaded\.texture\.update\(pixels\)/);
   assert.match(preview, /currentGpuState\?\.structureKey === materialStructureKey/);
   assert.match(preview, /updateTexture\(\s*currentGpuState\.albedo/);
   assert.match(preview, /updateTexture\(\s*currentGpuState\.normal/);

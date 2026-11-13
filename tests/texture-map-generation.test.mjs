@@ -108,3 +108,29 @@ test("height processing drives the derived normal and AO maps", () => {
   assert.notDeepEqual(regular.ambientOcclusion, inverted.ambientOcclusion);
   assert.notDeepEqual(regular.heightMap, inverted.heightMap);
 });
+
+test("height-derived normals decode to unit vectors in the upper hemisphere", () => {
+  const result = generator.generatePreparedMaps(
+    generator.prepareSourcePixels(grayscaleSource([0, 0, 255, 255]), 4, 1, 1),
+    settings,
+  );
+  for (let offset = 0; offset < result.normal.length; offset += 4) {
+    const vector = Array.from(result.normal.slice(offset, offset + 3), (byte) => byte / 255 * 2 - 1);
+    assert.ok(vector[2] > 0, "a raised surface must not produce inward-facing normals");
+    assert.ok(Math.abs(Math.hypot(...vector) - 1) < 0.012);
+  }
+});
+
+test("height blur and AO wrap correctly when the radius exceeds an image dimension", () => {
+  const result = generator.generatePreparedMaps(
+    generator.prepareSourcePixels(grayscaleSource([128, 128]), 2, 1, 1),
+    {
+      ...settings,
+      height: { ...settings.height, blur: 8 },
+      ao: { ...settings.ao, radius: 8 },
+    },
+  );
+  assert.deepEqual(firstChannel(result.heightMap), [128, 128]);
+  assert.deepEqual(firstChannel(result.ambientOcclusion), [255, 255]);
+  assert.deepEqual(Array.from(result.normal), [128, 128, 255, 255, 128, 128, 255, 255]);
+});

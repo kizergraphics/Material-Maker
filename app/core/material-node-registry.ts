@@ -474,8 +474,8 @@ export const MATERIAL_NODE_DEFINITIONS: readonly MaterialNodeDefinition[] = [
     defaultValues: { scale: 8, rotation: 0 },
     summarize: (values) => `${values.scale ?? 8} tiles`,
     evaluate: ({ u, v, values }) => {
-      const [rotatedU, rotatedV] = rotateUv(u, v, values.rotation ?? 0);
-      const scale = Math.max(2, Math.round(values.scale ?? 8));
+      const [rotatedU, rotatedV] = rotateUv(u - Math.floor(u), v - Math.floor(v), values.rotation ?? 0);
+      const scale = Math.max(2, Math.round((values.scale ?? 8) / 2) * 2);
       const value = (Math.floor(rotatedU * scale) + Math.floor(rotatedV * scale)) & 1;
       return [value, value, value, 1];
     },
@@ -542,7 +542,7 @@ export const MATERIAL_NODE_DEFINITIONS: readonly MaterialNodeDefinition[] = [
       const value = mode === "radial"
         ? clamp(Math.hypot(x, y) * 2)
         : mode === "angular"
-          ? ((Math.atan2(y, x) / (Math.PI * 2) + 1) % 1)
+          ? (((Math.atan2(y, x) / (Math.PI * 2) + 1) % 1) * scale) % 1
           : clamp(x + 0.5);
       return [value, value, value, 1];
     },
@@ -708,7 +708,7 @@ export const MATERIAL_NODE_DEFINITIONS: readonly MaterialNodeDefinition[] = [
       const [rotatedU, rotatedV] = rotateUv(u, v, -(values.rotation ?? 0));
       const sampleU = (rotatedU - 0.5) * (values.scaleX ?? 1) + 0.5 + (values.offsetX ?? 0);
       const sampleV = (rotatedV - 0.5) * (values.scaleY ?? 1) + 0.5 + (values.offsetY ?? 0);
-      return sampleInputAt("in", sampleU, sampleV);
+      return sampleInputAt("in", sampleU - Math.floor(sampleU), sampleV - Math.floor(sampleV));
     },
   },
   {
@@ -757,12 +757,11 @@ export const MATERIAL_NODE_DEFINITIONS: readonly MaterialNodeDefinition[] = [
         if (operation === "absolute") return Math.abs(left);
         return left * right;
       };
-      return [
-        calculate(a[0], b[0]),
-        calculate(a[1], b[1]),
-        calculate(a[2], b[2]),
-        a[3],
-      ];
+      const finiteResult = (left: number, right: number) => {
+        const result = calculate(left, right);
+        return Number.isFinite(result) ? result : 0;
+      };
+      return [finiteResult(a[0], b[0]), finiteResult(a[1], b[1]), finiteResult(a[2], b[2]), a[3]];
     },
   },
   {
@@ -783,17 +782,9 @@ export const MATERIAL_NODE_DEFINITIONS: readonly MaterialNodeDefinition[] = [
     defaultValues: { opacity: 0.54 },
     summarize: (values) =>
       `${Math.round((values.opacity ?? 0.5) * 100)}% opacity`,
-    evaluate: ({ values, sampleInput }) => {
-      const a = sampleInput("a");
-      const b = sampleInput("b");
-      const opacity = clamp(values.opacity ?? 0.5);
-      return [
-        a[0] + (b[0] - a[0]) * opacity,
-        a[1] + (b[1] - a[1]) * opacity,
-        a[2] + (b[2] - a[2]) * opacity,
-        1,
-      ];
-    },
+    evaluate: ({ values, sampleInput }) => mixColor(
+      sampleInput("a"), sampleInput("b"), values.opacity ?? 0.5,
+    ),
   },
   {
     kind: "maskedBlend",
@@ -951,7 +942,6 @@ export const MATERIAL_NODE_DEFINITIONS: readonly MaterialNodeDefinition[] = [
     ],
     defaultValues: { strength: 1.35 },
     summarize: (values) => `${(values.strength ?? 1).toFixed(2)} strength`,
-    evaluate: ({ sampleInput }) => sampleInput("height"),
   },
   {
     kind: "textureMap",
