@@ -18,8 +18,10 @@ async function importTypeScriptModule(path, replacements = new Map()) {
   return { module: await import(url), url };
 }
 
+const volumeImport = await importTypeScriptModule("../app/core/volume.ts");
 const registryImport = await importTypeScriptModule(
   "../app/core/material-node-registry.ts",
+  new Map([["./volume", volumeImport.url]]),
 );
 const { module: compiler } = await importTypeScriptModule(
   "../app/core/material-graph-compiler.ts",
@@ -159,4 +161,13 @@ test("compiler marks every node participating in an imported cycle", () => {
       .sort(),
     ["levels-a", "levels-b"],
   );
+});
+
+test("layer wires cannot be confused with individual maps", () => {
+  const nodes = [node("s","surface"),node("t","stack"),node("o","output")];
+  const accepts = (sourceHandle,target,targetHandle) => compiler.validateMaterialConnection(
+    {nodes,edges:[]}, {source:"s",sourceHandle,target,targetHandle}).valid;
+  assert.equal(accepts("layer","t","top"),true);
+  assert.equal(accepts("mask","t","top"),false);
+  assert.equal(accepts("layer","o","baseColor"),false);
 });

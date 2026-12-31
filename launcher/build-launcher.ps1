@@ -11,6 +11,10 @@ dotnet publish $launcherProject `
     --self-contained false `
     --output $publishDirectory
 
+if ($LASTEXITCODE -ne 0) {
+    throw "Launcher publish failed with exit code $LASTEXITCODE."
+}
+
 Copy-Item `
     -LiteralPath (Join-Path $publishDirectory "Material Maker.exe") `
     -Destination $outputPath `

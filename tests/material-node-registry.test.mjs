@@ -7,7 +7,10 @@ const registrySource = await readFile(
   new URL("../app/core/material-node-registry.ts", import.meta.url),
   "utf8",
 );
-const registryJavaScript = ts.transpileModule(registrySource, {
+const volumeJs = ts.transpileModule(await readFile(new URL("../app/core/volume.ts", import.meta.url), "utf8"),
+  { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const volumeUrl = "data:text/javascript;base64," + Buffer.from(volumeJs).toString("base64");
+const registryJavaScript = ts.transpileModule(registrySource.replace("./volume", volumeUrl), {
   compilerOptions: {
     module: ts.ModuleKind.ESNext,
     target: ts.ScriptTarget.ES2022,
@@ -33,6 +36,11 @@ test("registry defines every node kind exactly once", () => {
       "voronoi",
       "gradient",
       "brick",
+      "gravel",
+      "surface",
+      "volume",
+      "packLayer",
+      "stack",
       "levels",
       "colorRamp",
       "invert",

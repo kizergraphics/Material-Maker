@@ -31,8 +31,10 @@ function asPackFile(bytes) {
   return bytes;
 }
 
+const volumeImport = await importTypeScriptModule("../app/core/volume.ts");
 const registryImport = await importTypeScriptModule(
   "../app/core/material-node-registry.ts",
+  new Map([["./volume", volumeImport.url]]),
 );
 const migrationImport = await importTypeScriptModule(
   "../app/core/material-project-migrations.ts",
@@ -538,4 +540,23 @@ test("legacy material packs migrate, normalize, export, and re-import", async ()
   assert.deepEqual(reimported.mapSettings, imported.mapSettings);
   assert.deepEqual(reimported.preview, imported.preview);
   assert.equal(reimported.exportResolution, imported.exportResolution);
+});
+
+test("layered surface mixes survive project package roundtrip", async () => {
+  const project = materialTypesImport.module.createStarterProject();
+  const add = (id, kind, values) => project.nodes.push({
+    id, type:"materialNode", position:{x:0,y:0}, data:registryImport.module.createMaterialNodeData(kind,{values}),
+  });
+  add("a","gravel",{seed:44});
+  add("b","surface",{presetA:"earth",presetB:"litter",mix:0.67});
+  add("stack","stack",{offsetY:-0.2,opacity:0.8});
+  project.edges = [
+    {id:"a",source:"a",sourceHandle:"layer",target:"stack",targetHandle:"bottom"},
+    {id:"b",source:"b",sourceHandle:"layer",target:"stack",targetHandle:"top"},
+    {id:"color",source:"stack",sourceHandle:"baseColor",target:"material-output",targetHandle:"baseColor"},
+  ];
+  const pack = await createMaterialPack(project);
+  const restored = await importMaterialPack(asPackFile(new Uint8Array(await pack.blob.arrayBuffer())));
+  assert.deepEqual(restored.nodes,project.nodes);
+  assert.deepEqual(restored.edges,project.edges);
 });

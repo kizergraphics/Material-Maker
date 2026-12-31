@@ -27,6 +27,11 @@ const icons: Record<MaterialNodeKind, ComponentType<{ size?: number }>> = {
   voronoi: Dices,
   gradient: Palette,
   brick: Box,
+  gravel: Dices,
+  surface: Palette,
+  volume: Box,
+  packLayer: Box,
+  stack: Blend,
   levels: SlidersHorizontal,
   colorRamp: Palette,
   invert: SlidersHorizontal,
@@ -49,6 +54,7 @@ export function MaterialNode(props: NodeProps<MaterialGraphNode>) {
   const Icon = icons[data.kind];
   const definition = getMaterialNodeDefinition(data.kind);
   const portRows = Math.max(definition.inputs.length, definition.outputs.length);
+  const isLayer = definition.outputs.some((port) => port.type === "layer");
   const color = data.values.color;
   const thumbnail = data.values.thumbnail;
   const validationIssues = Array.isArray(data.validationIssues)
@@ -61,7 +67,7 @@ export function MaterialNode(props: NodeProps<MaterialGraphNode>) {
     <article
       className={`material-node material-node--${data.category}${thumbnail ? " has-thumbnail" : ""}${validationIssues.length ? " is-invalid" : ""}${selected ? " is-selected" : ""}`}
       data-kind={data.kind}
-      style={{ minHeight: Math.max(78, 58 + portRows * 22) }}
+      style={{ minHeight: Math.max(78, (isLayer ? 100 : 58) + portRows * 22) }}
     >
       <header className="material-node__header">
         <span className="material-node__icon" aria-hidden="true">
@@ -104,7 +110,7 @@ export function MaterialNode(props: NodeProps<MaterialGraphNode>) {
         <div
           className="material-node__input"
           key={input.id}
-          style={{ top: 48 + index * 22 }}
+          style={{ top: (isLayer ? 96 : 48) + index * 22 }}
         >
           <Handle
             id={input.id}
@@ -122,7 +128,7 @@ export function MaterialNode(props: NodeProps<MaterialGraphNode>) {
         <div
           className="material-node__output"
           key={output.id}
-          style={{ top: 48 + index * 22 }}
+          style={{ top: (isLayer ? 96 : 48) + index * 22 }}
         >
           <span>{output.label}</span>
           <Handle

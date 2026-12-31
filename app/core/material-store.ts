@@ -67,6 +67,7 @@ type MaterialStore = {
   onNodesChange: (changes: NodeChange<MaterialGraphNode>[]) => void;
   onEdgesChange: (changes: EdgeChange<MaterialGraphEdge>[]) => void;
   onConnect: (connection: Connection) => void;
+  layerAction: (id: string, action: "stack" | "output") => void;
   addNode: (kind: MaterialNodeKind, position?: XYPosition) => void;
   syncGeneratedMapsToGraph: (
     thumbnails?: Partial<Record<TextureMapChannel, string>>,
@@ -240,6 +241,54 @@ export const useMaterialStore = create<MaterialStore>((set, get) => ({
       selectedNodeId: node.id,
     }));
   },
+
+  layerAction: (id, action) => set((state) => {
+    const source = state.nodes.find((node) => node.id === id);
+    const output = state.nodes.find((node) => node.data.kind === "output");
+    if (!source || !output) return state;
+    const nodes = [...state.nodes];
+    let edges = [...state.edges];
+    function insert(kind: MaterialNodeKind, x: number, y: number, values: NodeValueMap = {}) {
+      while (nodes.some((node) => Math.abs(node.position.x - x) < 220 && Math.abs(node.position.y - y) < 235)) y += 245;
+      const nodeId = `${kind}-${crypto.randomUUID()}`;
+      nodes.push({ id: nodeId, type: "materialNode", position: { x, y }, data: createMaterialNodeData(kind, { values }) });
+      return nodeId;
+    }
+    function wire(from: string, sourceHandle: string, target: string, targetHandle: string) {
+      edges.push({ id: `edge-${crypto.randomUUID()}`, source: from, sourceHandle, target, targetHandle });
+    }
+    const { x, y } = source.position;
+    let selectedNodeId = id;
+    if (action === "stack") {
+      // Open a column for the inserted compositor.
+      for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i];
+        if (node.position.x > x + 100) nodes[i] = { ...node, position: { ...node.position, x: node.position.x + 265 } };
+      }
+      const seeds = new Set(nodes.map((node) => node.data.values.seed));
+      let seed = ((source.data.values.seed ?? 42) + 137) % 10000;
+      while (seeds.has(seed) && seeds.size < 10000) seed = (seed + 1) % 10000;
+      const leaves = source.data.values.presetA === "autumn" || source.data.values.presetA === "litter";
+      selectedNodeId = insert("surface", x, y + 245, {
+        seed, presetA: leaves ? "moss" : "autumn", presetB: leaves ? "earth" : "litter",
+        coverage: 0.7,
+      });
+      const stack = insert("stack", x + 265, y + 120);
+      // Keep the current downstream wiring, including a normal-from-height branch.
+      edges = edges.map((edge) => edge.source === id ? { ...edge, source: stack } : edge);
+      wire(id, "layer", stack, "bottom");
+      wire(selectedNodeId, "layer", stack, "top");
+    } else {
+      edges = edges.filter((edge) => edge.target !== output.id);
+      for (const port of ["baseColor", "height", "roughness", "metallic"]) wire(id, port, output.id, port);
+      const existing = edges.find((edge) => edge.source === id && edge.sourceHandle === "height" &&
+        nodes.some((node) => node.id === edge.target && node.data.kind === "normal"));
+      const normal = existing?.target ?? insert("normal", x + 260, y + 234);
+      if (!existing) wire(id, "height", normal, "height");
+      wire(normal, "normal", output.id, "normal");
+    }
+    return { ...withCheckpoint(state), nodes, edges, selectedNodeId };
+  }),
 
   syncGeneratedMapsToGraph: (thumbnails = {}) => {
     const channels: Array<{ id: TextureMapChannel; label: string }> = [

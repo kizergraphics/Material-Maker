@@ -471,6 +471,27 @@ internal static class Program
             }
         };
 
+        // cmd.exe can drop an oversized PATH. Leave room for the local
+        // node_modules/.bin directories npm prepends when running scripts.
+        var inheritedPath = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        if (inheritedPath.Length > 7000)
+        {
+            var directories = new List<string> {
+                Path.GetDirectoryName(FindNpm())!,
+                Environment.SystemDirectory,
+                Environment.GetFolderPath(Environment.SpecialFolder.Windows)
+            };
+            var length = directories.Sum(entry => entry.Length + 1);
+            foreach (var entry in inheritedPath.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (length + entry.Length + 1 > 7000 ||
+                    directories.Contains(entry, StringComparer.OrdinalIgnoreCase)) continue;
+                directories.Add(entry);
+                length += entry.Length + 1;
+            }
+            process.StartInfo.Environment["PATH"] = string.Join(Path.PathSeparator, directories);
+        }
+
         process.OutputDataReceived += (_, eventArgs) =>
         {
             if (!string.IsNullOrWhiteSpace(eventArgs.Data))

@@ -109,6 +109,7 @@ export function areMaterialPortTypesCompatible(
   target: MaterialPortType,
 ) {
   if (source === target) return true;
+  if (source === "layer" || target === "layer") return false;
   if (source === "normal" || target === "normal") return false;
   if (source === "texture" || target === "texture") return false;
   return true;

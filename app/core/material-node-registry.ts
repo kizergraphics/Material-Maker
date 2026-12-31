@@ -1,3 +1,5 @@
+import { sampleVolume } from "./volume";
+
 export const MATERIAL_NODE_KINDS = [
   "color",
   "value",
@@ -6,6 +8,11 @@ export const MATERIAL_NODE_KINDS = [
   "voronoi",
   "gradient",
   "brick",
+  "gravel",
+  "surface",
+  "volume",
+  "packLayer",
+  "stack",
   "levels",
   "colorRamp",
   "invert",
@@ -66,7 +73,8 @@ export const MATERIAL_GRADIENT_MODES = [
 ] as const;
 
 export type MaterialGradientMode = (typeof MATERIAL_GRADIENT_MODES)[number];
-export type NodeSelectValue = MaterialMathOperation | MaterialGradientMode;
+type SurfacePreset = keyof typeof surfacePresets;
+export type NodeSelectValue = MaterialMathOperation | MaterialGradientMode | SurfacePreset;
 
 export type NodeValueMap = {
   color?: string;
@@ -93,6 +101,18 @@ export type NodeValueMap = {
   rows?: number;
   mortar?: number;
   stagger?: number;
+  presetA?: NodeSelectValue;
+  presetB?: NodeSelectValue;
+  mix?: number;
+  coverage?: number;
+  sites?: number;
+  steps?: number;
+  feed?: number;
+  kill?: number;
+  slice?: number;
+  depth?: number;
+  density?: number;
+  grain?: number;
   operation?: NodeSelectValue;
   gradientMode?: NodeSelectValue;
   mapChannel?: TextureMapChannel;
@@ -101,8 +121,10 @@ export type NodeValueMap = {
 };
 
 export type NodeValueKey = keyof NodeValueMap;
-export type MaterialPortType = "color" | "scalar" | "normal" | "texture" | "dynamic";
-export type MaterialNodeSample = [number, number, number, number];
+export type MaterialPortType = "color" | "scalar" | "normal" | "texture" | "dynamic" | "layer";
+type Rgba = [number, number, number, number];
+type LayerSample = [...Rgba, height: number, roughness: number, metallic: number, mask: number];
+export type MaterialNodeSample = Rgba | LayerSample;
 
 export type MaterialPortDefinition = {
   id: string;
@@ -141,7 +163,17 @@ export type MaterialNodeParameterDefinition =
         | "columns"
         | "rows"
         | "mortar"
-        | "stagger";
+        | "stagger"
+        | "mix"
+        | "coverage"
+        | "sites"
+        | "steps"
+        | "feed"
+        | "kill"
+        | "slice"
+        | "depth"
+        | "density"
+        | "grain";
       label: string;
       defaultValue: number;
       min: number;
@@ -150,7 +182,7 @@ export type MaterialNodeParameterDefinition =
     }
   | {
       control: "select";
-      key: "operation" | "gradientMode";
+      key: "operation" | "gradientMode" | "presetA" | "presetB";
       label: string;
       defaultValue: NodeSelectValue;
       options: readonly {
@@ -220,7 +252,7 @@ const textureMapFallbacks: Record<TextureMapChannel, MaterialNodeSample> = {
   ao: [1, 1, 1, 1],
 };
 
-function hexToColor(hex: string | undefined): MaterialNodeSample {
+export function hexToColor(hex: string | undefined): MaterialNodeSample {
   if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return [0.5, 0.5, 0.5, 1];
   return [
     Number.parseInt(hex.slice(1, 3), 16) / 255,
@@ -388,6 +420,173 @@ function mixColor(
     a[2] + (b[2] - a[2]) * t,
     a[3] + (b[3] - a[3]) * t,
   ];
+}
+
+const gravelOptions = [
+  { value: "river", label: "River pebbles" },
+  { value: "slate", label: "Slate chips" },
+  { value: "sandstone", label: "Sandstone" },
+] as const;
+
+const surfacePresets = {
+  river: { bed: "#695747", stone: "#b3aa96", radius: 0.68, aspect: 0.88, relief: 0.66, roughness: 0.36, leaf: 0, ground: 0 },
+  slate: { bed: "#343237", stone: "#697888", radius: 0.76, aspect: 0.45, relief: 0.29, roughness: 0.61, leaf: 0, ground: 0 },
+  sandstone: { bed: "#be915f", stone: "#e6bd87", radius: 0.48, aspect: 0.74, relief: 0.42, roughness: 0.83, leaf: 0, ground: 0 },
+  earth: { bed: "#493124", stone: "#906342", radius: 0.53, aspect: 0.8, relief: 0.11, roughness: 0.94, leaf: 0, ground: 1 },
+  moss: { bed: "#25311b", stone: "#819542", radius: 0.88, aspect: 0.95, relief: 0.22, roughness: 0.88, leaf: 0, ground: 0.78 },
+  autumn: { bed: "#422b1c", stone: "#d57824", radius: 0.86, aspect: 0.54, relief: 0.15, roughness: 0.63, leaf: 1, ground: 0 },
+  litter: { bed: "#413227", stone: "#ab894c", radius: 0.78, aspect: 0.29, relief: 0.09, roughness: 0.79, leaf: 1, ground: 0 },
+};
+
+const surfaceOptions = [
+  ...gravelOptions,
+  { value: "earth", label: "Loose earth" },
+  { value: "moss", label: "Moss" },
+  { value: "autumn", label: "Autumn leaves" },
+  { value: "litter", label: "Dry leaf litter" },
+] as const;
+
+const layerPorts = [
+  { id: "baseColor", label: "Base color", type: "color" },
+  { id: "height", label: "Height", type: "scalar" },
+  { id: "roughness", label: "Roughness", type: "scalar" },
+  { id: "metallic", label: "Metallic", type: "scalar" },
+  { id: "mask", label: "Mask", type: "scalar" },
+  { id: "layer", label: "Layer", type: "layer" },
+] as const;
+
+function layerOutputs(color: MaterialNodeSample, height: number, roughness: number, metallic: number, mask: number): MaterialNodeOutputMap {
+  const scalar = (x: number): Rgba => [x, x, x, 1];
+  return {
+    baseColor: color, height: scalar(height), roughness: scalar(roughness),
+    metallic: scalar(metallic), mask: scalar(mask),
+    layer: [color[0], color[1], color[2], 1, height, roughness, metallic, mask],
+  };
+}
+
+function stackLayers({ values, sampleInput, isInputConnected }: MaterialNodeEvaluationContext) {
+  const base = sampleInput("bottom");
+  const top = sampleInput("top");
+  if (base.length !== 8 || top.length !== 8) {
+    const available = base.length === 8 ? base : top;
+    return available.length === 8
+      ? layerOutputs(available.slice(0, 4) as Rgba, available[4], available[5], available[6], available[7])
+      : layerOutputs([0, 0, 0, 1], 0, 1, 0, 0);
+  }
+  const mask = isInputConnected("override") ? sampleInput("override")[0] : top[7];
+  const raised = clamp(top[4] + (values.offsetY ?? 0));
+  const edge = Math.max(0.001, values.softness ?? 0.08);
+  const visible = smooth(clamp(0.5 + (raised - base[4]) / (2 * edge)));
+  const amount = clamp(mask) * (values.opacity ?? 1) * visible;
+  const mix = (a: number, b: number) => a + (b - a) * amount;
+  return layerOutputs(mixColor(base, top, amount), mix(base[4], Math.max(base[4], raised)),
+    mix(base[5], top[5]), mix(base[6], top[6]), mix(base[7], 1));
+}
+
+export function prepareSurface(values: NodeValueMap) {
+  const a = surfacePresets[values.presetA as SurfacePreset] ?? surfacePresets.river;
+  const b = surfacePresets[values.presetB as SurfacePreset] ?? surfacePresets.slate;
+  const t = clamp(values.mix ?? 0);
+  const blend = (x: number, y: number) => x * (1 - t) + y * t;
+  const bed = mixColor(hexToColor(a.bed), hexToColor(b.bed), t);
+  const stone = mixColor(hexToColor(a.stone), hexToColor(b.stone), t);
+  const size = Math.round(clamp(values.scale ?? 12, 3, 48));
+  const seed = Math.round(values.seed ?? 42);
+  const radius = blend(a.radius, b.radius) * clamp(values.coverage ?? 0.85);
+  const aspect = blend(a.aspect, b.aspect);
+  const relief = blend(a.relief, b.relief);
+  const roughness = blend(a.roughness, b.roughness);
+  const cells = Array.from({ length: size * size }, (_, index) => {
+    const random = (salt: number) => hash2d(index % size, Math.floor(index / size), seed + salt);
+    const angle = random(1) * Math.PI;
+    const scale = 0.36 + 0.64 * random(2);
+    const width = radius * scale;
+    return {
+      x: random(3), y: random(4), cos: Math.cos(angle), sin: Math.sin(angle),
+      width, depth: width * aspect * (0.68 + random(5) * 0.32),
+      height: relief * scale, tint: 0.62 + random(6) * 0.56,
+    };
+  });
+  return { leaf: blend(a.leaf, b.leaf), ground: blend(a.ground, b.ground), params: { ...values }, size, seed, bed, stone, roughness, cells };
+}
+
+// Reuse the same placements for all pixels, including neighbouring normal samples.
+const surfaceCache = new WeakMap<NodeValueMap, ReturnType<typeof prepareSurface>>();
+
+function evaluateSurface({ u, v, values }: MaterialNodeEvaluationContext): MaterialNodeOutputMap {
+  let field = surfaceCache.get(values);
+  const p = field?.params;
+  if (!field || !p || p.seed !== values.seed || p.scale !== values.scale ||
+      p.presetA !== values.presetA || p.presetB !== values.presetB ||
+      p.mix !== values.mix || p.coverage !== values.coverage) {
+    field = prepareSurface(values);
+    surfaceCache.set(values, field);
+  }
+  const { size, seed, bed, stone, cells, roughness } = field;
+  const x = u * size;
+  const y = v * size;
+  const grain = (values.grain ?? 0.5) * tileableGradientNoise(u, v, size * 8, seed + 83);
+  const grit = tileableGradientNoise(u, v, size * 2, seed + 31);
+  let peak = 0;
+  let tint = 1;
+  // Project the upper envelope of ellipsoids. Radius stays below one cell,
+  // so only the surrounding 3x3 cells can contribute across a tile edge.
+  for (let j = Math.floor(y) - 1; j <= Math.floor(y) + 1; j++) {
+    const row = ((j % size) + size) % size;
+    for (let i = Math.floor(x) - 1; i <= Math.floor(x) + 1; i++) {
+      const cell = cells[row * size + ((i % size) + size) % size];
+      const dx = x - i - cell.x;
+      const dy = y - j - cell.y;
+      if (dx * dx + dy * dy >= cell.width * cell.width) continue;
+      const localX = (dx * cell.cos + dy * cell.sin) / cell.width;
+      const localY = (dy * cell.cos - dx * cell.sin) / cell.depth;
+      const radial = 1 - localX * localX - localY * localY;
+      const taper = 1 - Math.abs(localX) ** 1.6;
+      const cap = radial + field.leaf * (taper * taper - localY * localY - radial);
+      if (cap <= 0) continue;
+      const vein = field.leaf * Math.max(0, 1 - Math.abs(localY) * 18);
+      const z = cell.height * (Math.sqrt(cap) + vein * cap * 0.32) * smooth(clamp(cell.width / 0.1));
+      // Soften material boundaries where two caps exchange visibility.
+      const weight = smooth(clamp(0.5 + (z - peak) / 0.04)) * smooth(clamp(z / 0.02));
+      tint += (cell.tint - tint) * weight;
+      peak = Math.max(peak, z);
+    }
+  }
+  const patches = smooth(clamp(0.5 + grit * 1.4 + grain * 0.35));
+  const stoneMask = smooth(clamp(peak / 0.07));
+  const ground = field.ground * patches * (values.coverage ?? 0.85);
+  const mask = stoneMask + (1 - stoneMask) * ground;
+  const color = mixColor(bed, stone, mask);
+  const brightness = 1 + mask * (tint - 1) + grit * 0.12 + grain * 0.24;
+  const height = clamp(0.16 + grit * 0.08 + grain * (0.05 + field.ground * 0.1) + ground * 0.13 + peak);
+  const matte = clamp(0.91 + (roughness - 0.91) * mask + grain * 0.12);
+  return layerOutputs([clamp(color[0] * brightness), clamp(color[1] * brightness),
+    clamp(color[2] * brightness), 1], height, matte, 0, mask);
+}
+
+function surfaceDefinition(kind: "surface" | "gravel"): MaterialNodeDefinition {
+  const gravel = kind === "gravel";
+  const options = gravel ? gravelOptions : surfaceOptions;
+  const presetA = gravel ? "river" : "autumn";
+  const presetB = gravel ? "slate" : "moss";
+  return {
+    kind, version: 1, label: gravel ? "Layered Gravel" : "Surface Mix",
+    category: "generator", userCreatable: true,
+    description: "Mix two seeded surfaces. Connect Layer to Stack Layers or use individual maps.",
+    inputs: [], outputs: layerPorts,
+    parameters: [
+      { control: "select", key: "presetA", label: "Preset A", defaultValue: presetA, options },
+      { control: "select", key: "presetB", label: "Preset B", defaultValue: presetB, options },
+      { control: "range", key: "mix", label: "Mix", defaultValue: 0, min: 0, max: 1, step: 0.01 },
+      { control: "range", key: "seed", label: "Seed", defaultValue: 42, min: 0, max: 9999, step: 1 },
+      { control: "range", key: "scale", label: "Cells per tile", defaultValue: 12, min: 3, max: 48, step: 1 },
+      { control: "range", key: "coverage", label: gravel ? "Stone coverage" : "Coverage", defaultValue: 0.85, min: 0, max: 1, step: 0.01 },
+      { control: "range", key: "grain", label: "Grain", defaultValue: 0.5, min: 0, max: 1, step: 0.01 },
+    ],
+    defaultValues: { presetA, presetB, mix: 0, seed: 42, scale: 12, coverage: 0.85, grain: 0.5 },
+    summarize: (values) => `${values.presetA ?? presetA} → ${values.presetB ?? presetB} · ${Math.round((values.mix ?? 0) * 100)}%`,
+    evaluate: evaluateSurface,
+  };
 }
 
 const singleOutput = (type: MaterialPortType, id = "out") =>
@@ -577,6 +776,70 @@ export const MATERIAL_NODE_DEFINITIONS: readonly MaterialNodeDefinition[] = [
       return [value, value, value, 1];
     },
   },
+  surfaceDefinition("gravel"),
+  surfaceDefinition("surface"),
+  {
+    kind: "volume", version: 1, label: "Volume Growth", category: "generator",
+    description: "Simulate reaction and diffusion in 3D. Reduce View depth to isolate a cross-section.",
+    inputs: [], outputs: layerPorts, userCreatable: true,
+    parameters: [
+      { control: "range", key: "seed", label: "Seed", defaultValue: 75, min: 0, max: 9999, step: 1 },
+      { control: "range", key: "sites", label: "Growth sites", defaultValue: 50, min: 1, max: 120, step: 1 },
+      { control: "range", key: "steps", label: "Simulation steps", defaultValue: 48, min: 0, max: 160, step: 1 },
+      { control: "range", key: "feed", label: "Feed", defaultValue: 0.035, min: 0.01, max: 0.08, step: 0.001 },
+      { control: "range", key: "kill", label: "Removal", defaultValue: 0.06, min: 0.03, max: 0.08, step: 0.001 },
+      { control: "range", key: "slice", label: "Cut plane", defaultValue: 1, min: 0, max: 1, step: 0.01 },
+      { control: "range", key: "depth", label: "View depth", defaultValue: 1, min: 0, max: 1, step: 0.01 },
+      { control: "range", key: "density", label: "Density", defaultValue: 2, min: 0, max: 5, step: 0.01 },
+      { control: "color", key: "colorA", label: "Matrix", defaultValue: "#19252d" },
+      { control: "color", key: "colorB", label: "Growth", defaultValue: "#8cdaba" },
+    ],
+    defaultValues: { seed: 75, sites: 50, steps: 48, feed: 0.035, kill: 0.06, slice: 1, depth: 1, density: 2, colorA: "#19252d", colorB: "#8cdaba" },
+    summarize: (v) => `48³ · ${v.steps ?? 48} steps`,
+    evaluate: ({ values, u, v }) => {
+      const { alpha, height, density } = sampleVolume(values, u, v);
+      const color = mixColor(hexToColor(values.colorA), hexToColor(values.colorB), alpha*0.45 + density);
+      return layerOutputs(color, height, 0.85 - 0.5*alpha, 0, alpha);
+    },
+  },
+  {
+    kind: "packLayer", version: 1, label: "Pack Layer", category: "blend",
+    description: "Combine graph channels into one layer. Unconnected masks give full coverage.",
+    userCreatable: true,
+    inputs: [
+      { id: "colorIn", label: "Color in", type: "color", required: true },
+      { id: "heightIn", label: "Height in", type: "scalar" },
+      { id: "roughIn", label: "Rough in", type: "scalar" },
+      { id: "metalIn", label: "Metal in", type: "scalar" },
+      { id: "maskIn", label: "Mask in", type: "scalar" },
+    ],
+    outputs: layerPorts,
+    parameters: [], defaultValues: {}, summarize: () => "Pack channels",
+    evaluate: ({ sampleInput, isInputConnected }) => {
+      const scalar = (key: string, fallback: number) => isInputConnected(key) ? clamp(sampleInput(key)[0]) : fallback;
+      return layerOutputs(sampleInput("colorIn"), scalar("heightIn", 0.5),
+        scalar("roughIn", 0.6), scalar("metalIn", 0), scalar("maskIn", 1));
+    },
+  },
+  {
+    kind: "stack", version: 1, label: "Stack Layers", category: "blend",
+    description: "Place Top over Bottom using surface height and the top mask. A mask input replaces the top mask.",
+    userCreatable: true,
+    inputs: [
+      { id: "bottom", label: "Bottom", type: "layer", required: true },
+      { id: "top", label: "Top", type: "layer", required: true },
+      { id: "override", label: "Mask override", type: "scalar" },
+    ],
+    outputs: layerPorts,
+    parameters: [
+      { control: "range", key: "opacity", label: "Opacity", defaultValue: 1, min: 0, max: 1, step: 0.01 },
+      { control: "range", key: "offsetY", label: "Height offset", defaultValue: 0.15, min: -1, max: 1, step: 0.01 },
+      { control: "range", key: "softness", label: "Edge softness", defaultValue: 0.08, min: 0.001, max: 0.5, step: 0.001 },
+    ],
+    defaultValues: { opacity: 1, offsetY: 0.15, softness: 0.08 },
+    summarize: (values) => `${Math.round((values.opacity ?? 1) * 100)}% top`,
+    evaluate: stackLayers,
+  },
   {
     kind: "levels",
     version: 2,
@@ -708,7 +971,10 @@ export const MATERIAL_NODE_DEFINITIONS: readonly MaterialNodeDefinition[] = [
       const [rotatedU, rotatedV] = rotateUv(u, v, -(values.rotation ?? 0));
       const sampleU = (rotatedU - 0.5) * (values.scaleX ?? 1) + 0.5 + (values.offsetX ?? 0);
       const sampleV = (rotatedV - 0.5) * (values.scaleY ?? 1) + 0.5 + (values.offsetY ?? 0);
-      return sampleInputAt("in", sampleU - Math.floor(sampleU), sampleV - Math.floor(sampleV));
+      // Double precision may place an exact repeat just below the integer
+      // (e.g. (18/27 - 0.5) * 3 + 0.5). Wrap that boundary to texel zero.
+      const wrap = (t: number) => Math.abs(t - Math.round(t)) < 1e-14 ? 0 : t - Math.floor(t);
+      return sampleInputAt("in", wrap(sampleU), wrap(sampleV));
     },
   },
   {

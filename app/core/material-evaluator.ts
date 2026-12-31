@@ -1,3 +1,4 @@
+import { bakeGraph } from "./graph-gpu";
 import {
   compileMaterialGraph,
   type CompiledMaterialGraph,
@@ -14,6 +15,7 @@ import {
 type ColorValue = MaterialNodeSample;
 
 export interface MaterialEvaluation {
+  backend?: "cpu" | "gpu";
   width: number;
   height: number;
   albedo: Uint8ClampedArray;
@@ -262,6 +264,7 @@ export function evaluateMaterial(
   project: Pick<MaterialProject, "nodes" | "edges">,
   size = 256,
   textureInputs?: MaterialEvaluation,
+  backend: "auto" | "cpu" | "gpu" = "auto",
 ): MaterialEvaluation {
   const compiledGraph = compileMaterialGraph(project);
   const nodes = new Map(compiledGraph.nodesById);
@@ -303,14 +306,21 @@ export function evaluateMaterial(
 
   const width = textureInputs?.width ?? size;
   const height = textureInputs?.height ?? size;
+  // A forced GPU request is used by parity tests so an accidental fallback
+  // cannot pass them. Production always defaults to automatic recovery.
+  if (backend === "gpu" || (backend === "auto" && typeof OffscreenCanvas !== "undefined" && compiledGraph.isValid)) {
+    try {
+      return bakeGraph(compiledGraph, width, height, textureInputs, warnings);
+    } catch (reason) {
+      if (backend === "gpu") throw reason;
+    }
+  }
   const albedo = new Uint8ClampedArray(width * height * 4);
   const heightMap = new Uint8ClampedArray(width * height * 4);
   const normal = new Uint8ClampedArray(width * height * 4);
   const roughness = new Uint8ClampedArray(width * height * 4);
   const metallic = new Uint8ClampedArray(width * height * 4);
   const ambientOcclusion = new Uint8ClampedArray(width * height * 4);
-  const stepU = 1 / width;
-  const stepV = 1 / height;
   const normalNode = normalSource ? nodes.get(normalSource.nodeId) : undefined;
   const normalHeightSource =
     normalNode?.data.kind === "normal"
@@ -329,14 +339,14 @@ export function evaluateMaterial(
       ambientOcclusionSource,
     ].filter(isGraphSource),
   );
-  const neighbourPlan = createEvaluationPlan(
-    compiledGraph,
-    [
-      normalHeightSource,
-      ambientOcclusionSource ? undefined : heightSource,
-    ].filter(isGraphSource),
-  );
   const pixelCount = width * height;
+  // Capture upstream heights before byte quantization. The normal and AO
+  // sources can be different ports, including on the same multi-output node.
+  const normalField = normalHeightSource ? new Float32Array(pixelCount) : undefined;
+  const aoField = !ambientOcclusionSource && heightSource
+    ? normalHeightSource?.nodeId === heightSource.nodeId && normalHeightSource.portId === heightSource.portId
+      ? normalField : new Float32Array(pixelCount)
+    : undefined;
   let roughnessTotal = 0;
   let metallicTotal = 0;
   const sampleScalar = (
@@ -360,52 +370,13 @@ export function evaluateMaterial(
       const heightValue = sampleScalar(evaluated, heightSource, 0.5);
       writePixel(heightMap, offset, [heightValue, heightValue, heightValue, 1]);
 
-      const needsNeighbours =
-        Boolean(normalHeightSource) ||
-        Boolean(!ambientOcclusionSource && heightSource);
-      const left = needsNeighbours
-        ? evaluatePlanAt(
-            neighbourPlan,
-            (u - stepU + 1) % 1,
-            v,
-            textureInputs,
-          )
-        : undefined;
-      const right = needsNeighbours
-        ? evaluatePlanAt(neighbourPlan, (u + stepU) % 1, v, textureInputs)
-        : undefined;
-      const down = needsNeighbours
-        ? evaluatePlanAt(
-            neighbourPlan,
-            u,
-            (v - stepV + 1) % 1,
-            textureInputs,
-          )
-        : undefined;
-      const up = needsNeighbours
-        ? evaluatePlanAt(neighbourPlan, u, (v + stepV) % 1, textureInputs)
-        : undefined;
-      let normalHeightL = 0.5;
-      let normalHeightR = 0.5;
-      let normalHeightD = 0.5;
-      let normalHeightU = 0.5;
-      if (normalHeightSource && left && right && down && up) {
-        normalHeightL = sampleScalar(left, normalHeightSource, 0.5);
-        normalHeightR = sampleScalar(right, normalHeightSource, 0.5);
-        normalHeightD = sampleScalar(down, normalHeightSource, 0.5);
-        normalHeightU = sampleScalar(up, normalHeightSource, 0.5);
-      }
-
-      if (normalHeightSource) {
-        writePixel(normal, offset, normalFromHeight(normalHeightL, normalHeightR, normalHeightD, normalHeightU, normalStrength));
-      } else if (normalSource) {
-        writePixel(
-          normal,
-          offset,
-          sampleEvaluatedSource(evaluated, normalSource, FLAT_NORMAL),
-        );
-      } else {
-        writePixel(normal, offset, FLAT_NORMAL);
+      const index = y * width + x;
+      if (normalField) normalField[index] = sampleScalar(evaluated, normalHeightSource, 0.5);
+      else writePixel(normal, offset, sampleEvaluatedSource(evaluated, normalSource, FLAT_NORMAL));
+      if (aoField && aoField !== normalField) aoField[index] = heightValue;
+      if (!aoField) {
+        const ao = sampleScalar(evaluated, ambientOcclusionSource, 1);
+        writePixel(ambientOcclusion, offset, [ao, ao, ao, 1]);
       }
 
       const roughnessSample = sampleScalar(evaluated, roughnessSource, 0.6);
@@ -423,55 +394,31 @@ export function evaluateMaterial(
         [metallicSample, metallicSample, metallicSample, 1],
       );
 
-      let aoHeightL = 0.5;
-      let aoHeightR = 0.5;
-      let aoHeightD = 0.5;
-      let aoHeightU = 0.5;
-      if (
-        !ambientOcclusionSource &&
-        heightSource &&
-        left &&
-        right &&
-        down &&
-        up
-      ) {
-        if (heightSource === normalHeightSource) {
-          aoHeightL = normalHeightL;
-          aoHeightR = normalHeightR;
-          aoHeightD = normalHeightD;
-          aoHeightU = normalHeightU;
-        } else {
-          aoHeightL = sampleScalar(left, heightSource, 0.5);
-          aoHeightR = sampleScalar(right, heightSource, 0.5);
-          aoHeightD = sampleScalar(down, heightSource, 0.5);
-          aoHeightU = sampleScalar(up, heightSource, 0.5);
-        }
-      }
-      const occlusion = ambientOcclusionSource
-        ? sampleScalar(evaluated, ambientOcclusionSource, 1)
-        : heightSource
-          ? clamp(
-              1 -
-                Math.max(
-                  0,
-                  (aoHeightL + aoHeightR + aoHeightD + aoHeightU) * 0.25 -
-                    heightValue,
-                ) *
-                  2.5,
-            )
-          : 1;
-      writePixel(
-        ambientOcclusion,
-        offset,
-        [occlusion, occlusion, occlusion, 1],
-      );
     }
   }
 
+  if (normalField || aoField) {
+    for (let i = 0; i < pixelCount; i++) {
+      const x = i % width;
+      const l = x ? i - 1 : i + width - 1;
+      const r = x === width - 1 ? i - width + 1 : i + 1;
+      const d = i < width ? i + pixelCount - width : i - width;
+      const u = i >= pixelCount - width ? i + width - pixelCount : i + width;
+      if (normalField) {
+        writePixel(normal, i * 4, normalFromHeight(normalField[l], normalField[r], normalField[d], normalField[u], normalStrength));
+      }
+      if (aoField) {
+        const mean = (aoField[l] + aoField[r] + aoField[d] + aoField[u]) * 0.25;
+        const ao = 1 - Math.max(0, mean - aoField[i]) * 2.5;
+        writePixel(ambientOcclusion, i * 4, [ao, ao, ao, 1]);
+      }
+    }
+  }
   const roughnessValue = roughnessTotal / pixelCount;
   const metallicValue = metallicTotal / pixelCount;
 
   return {
+    backend: "cpu",
     width,
     height,
     albedo,
@@ -513,6 +460,25 @@ export function evaluateNodeMap(
   const heightSource = node.data.kind === "normal"
     ? compiledGraph.inputSourceFor(node.id, "height")
     : undefined;
+  // Preview a branch without mutating the user's output links. Image-backed
+  // thumbnails may have a different aspect ratio from the source maps.
+  if (!textureInputs && typeof OffscreenCanvas !== "undefined" && compiledGraph.outputNode && compiledGraph.isValid) {
+    const outputId = compiledGraph.outputNode.id;
+    const isNormal = node.data.kind === "normal";
+    const preview: CompiledMaterialGraph = {
+      ...compiledGraph,
+      inputSourceFor: (id, port) => {
+        if (id !== outputId) return compiledGraph.inputSourceFor(id, port);
+        return port === (isNormal ? "normal" : "baseColor") ? nodeSource : undefined;
+      },
+    };
+    try {
+      const maps = bakeGraph(preview, size, size, undefined, []);
+      return isNormal ? maps.normal : maps.albedo;
+    } catch {
+      // A partial graph may be missing inputs while the user is editing.
+    }
+  }
   const normalStrength = node.data.values.strength ?? 1;
   const plan = createEvaluationPlan(
     compiledGraph,

@@ -18,8 +18,10 @@ async function importTypeScriptModule(path, replacements = new Map()) {
   return { module: await import(url), url };
 }
 
+const volumeImport = await importTypeScriptModule("../app/core/volume.ts");
 const registryImport = await importTypeScriptModule(
   "../app/core/material-node-registry.ts",
+  new Map([["./volume", volumeImport.url]]),
 );
 const migrationImport = await importTypeScriptModule(
   "../app/core/material-project-migrations.ts",

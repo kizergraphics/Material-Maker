@@ -18,18 +18,26 @@ async function importTypeScriptModule(path, replacements = new Map()) {
   return { module: await import(url), url };
 }
 
+const volumeImport = await importTypeScriptModule("../app/core/volume.ts");
 const registryImport = await importTypeScriptModule(
   "../app/core/material-node-registry.ts",
+  new Map([["./volume", volumeImport.url]]),
 );
 const compilerImport = await importTypeScriptModule(
   "../app/core/material-graph-compiler.ts",
   new Map([["./material-node-registry", registryImport.url]]),
 );
+const dependencies = new Map([["./volume", volumeImport.url], ["./material-node-registry", registryImport.url]]);
+for (const name of ["graph-shaders","graph-gpu-compiler","graph-gpu"]) {
+  const dependency = await importTypeScriptModule(`../app/core/${name}.ts`, dependencies);
+  dependencies.set("./" + name, dependency.url);
+}
 const { module: evaluator } = await importTypeScriptModule(
   "../app/core/material-evaluator.ts",
   new Map([
     ["./material-node-registry", registryImport.url],
     ["./material-graph-compiler", compilerImport.url],
+    ["./graph-gpu", dependencies.get("./graph-gpu")],
   ]),
 );
 const { createMaterialNodeData } = registryImport.module;
@@ -54,6 +62,62 @@ function firstChannels(pixels) {
   }
   return values;
 }
+
+test("gravel mixes geometry reproducibly with periodic outputs and an isolated bed", () => {
+  const gravel = registryImport.module.getMaterialNodeDefinition("gravel");
+  const values = { ...gravel.defaultValues, scale: 7, presetB: "sandstone" };
+  const sample = (u, v) => gravel.evaluate({ u, v, values });
+  const tile = () => Array.from({ length: 256 }, (_, i) => sample((i % 16) / 16, Math.floor(i / 16) / 16));
+  const start = tile();
+  values.mix = 0.5;
+  const middle = tile();
+  for (let i = 0; i < 16; i++) {
+    assert.deepEqual(sample(0, i / 16), sample(1, i / 16));
+    assert.deepEqual(sample(i / 16, 0), sample(i / 16, 1));
+    assert.deepEqual(sample(-0.125, i / 16), sample(0.875, i / 16));
+  }
+  values.mix = 1;
+  const end = tile();
+  assert.notDeepEqual(start, middle);
+  assert.notDeepEqual(middle, end);
+  values.presetA = "sandstone";
+  values.presetB = "river";
+  values.mix = 0;
+  assert.deepEqual(tile(), end);
+  values.mix = 0.5;
+  assert.deepEqual(tile(), middle);
+  values.mix = 1;
+  assert.deepEqual(tile(), start);
+  values.seed++;
+  assert.notDeepEqual(tile(), start);
+  values.seed--;
+  assert.deepEqual(tile(), start);
+  values.coverage = 0;
+  assert.ok(tile().every((pixel) => pixel.mask[0] === 0));
+});
+
+test("gravel projects matching stone masks, relief and roughness into the PBR bake", () => {
+  const project = {
+    nodes: [node("bed", "gravel", { grain: 0 }), node("n", "normal", { strength: 4 }), node("out", "output")],
+    edges: [
+      ...["baseColor", "height", "roughness"].map((port) => edge(port, "bed", port, "out", port)),
+      edge("mask", "bed", "mask", "out", "metallic"),
+      edge("relief", "bed", "height", "n", "height"),
+      edge("normal", "n", "normal", "out", "normal"),
+    ],
+  };
+  const result = evaluator.evaluateMaterial(project, 64);
+  assert.deepEqual(result.warnings, []);
+  for (const map of [result.albedo, result.heightMap, result.roughness, result.normal, result.ambientOcclusion]) {
+    assert.ok(new Set(firstChannels(map)).size > 1);
+  }
+  const mask = firstChannels(result.metallic);
+  assert.ok(mask.includes(0) && mask.includes(255));
+  mask.forEach((value, i) => {
+    if (value === 0) assert.equal(result.roughness[i * 4], 232);
+    if (value === 255) assert.equal(result.roughness[i * 4], 92);
+  });
+});
 
 test("graph height-derived normals use signed RGB encoding on every axis", () => {
   const project = {
@@ -375,5 +439,120 @@ test("Math operations and scalar material inputs work through the output node", 
         edge("math-output", "math", "out", "output", "height")],
     };
     assert.equal(evaluator.evaluateMaterial(project, 1).heightMap[0], Math.round(expected * 255), operation);
+  }
+});
+
+test("typed layers carry channels through height selection, masks, and repeated stacking", () => {
+  const nodes = [
+    node("bottom", "packLayer"), node("top", "packLayer"),
+    node("red", "color", {color:"#ff0000"}), node("blue", "color", {color:"#0000ff"}),
+    node("high", "value", {value:0.8}), node("low", "value", {value:0.2}),
+    node("zero", "value", {value:0}), node("stack", "stack"), node("second", "stack", {opacity:0}),
+    node("output", "output"),
+  ];
+  const edges = [
+    edge("red", "red", "out", "bottom", "colorIn"), edge("blue", "blue", "out", "top", "colorIn"),
+    edge("high", "high", "out", "bottom", "heightIn"), edge("low", "low", "out", "top", "heightIn"),
+    edge("metal", "high", "out", "top", "metalIn"), edge("rough", "low", "out", "top", "roughIn"),
+    edge("b", "bottom", "layer", "stack", "bottom"), edge("t", "top", "layer", "stack", "top"),
+    edge("next", "stack", "layer", "second", "bottom"), edge("t2", "bottom", "layer", "second", "top"),
+    ...["baseColor","height","roughness","metallic"].map((p) => edge(p,"second",p,"output",p)),
+  ];
+  const bake = () => evaluator.evaluateMaterial({nodes, edges}, 1);
+  assert.deepEqual(bake().warnings, []);
+  assert.deepEqual([...bake().albedo], [255,0,0,255]);
+  const controls = nodes.find((n) => n.id === "stack").data.values;
+  controls.offsetY = 0.8;
+  const visible = bake();
+  assert.deepEqual([...visible.albedo], [0,0,255,255]);
+  assert.equal(visible.heightMap[0], 255);
+  assert.equal(visible.roughness[0], 51);
+  assert.equal(visible.metallic[0], 204);
+  controls.opacity = 0.5;
+  assert.deepEqual([...bake().albedo], [128,0,128,255]);
+  edges.push(edge("mask", "zero", "out", "stack", "override"));
+  assert.deepEqual([...bake().albedo], [255,0,0,255]);
+});
+
+test("surface presets share a periodic field and preference search stays in range", async () => {
+  const {getMaterialNodeDefinition,normalizeMaterialNodeValues} = registryImport.module;
+  const surface = getMaterialNodeDefinition("surface");
+  const {module: {exploreSurface}} = await importTypeScriptModule("../app/core/surface-exploration.ts",
+    new Map([["./material-node-registry",registryImport.url]]));
+  for (const {value} of surface.parameters[0].options) {
+    const values = {...surface.defaultValues, presetA:value, mix:0.35};
+    const at = (u,v) => surface.evaluate({u,v,values});
+    for (let i=0;i<16;i++) {
+      assert.deepEqual(at(i/16,0),at(i/16,1));
+      assert.deepEqual(at(0,i/16),at(1,i/16));
+      assert.ok(at(i/16,0.5).layer.every((v)=> v>=0 && v<=1));
+    }
+    const next = exploreSurface("surface",values,[values],()=>0.25);
+    assert.deepEqual(next, normalizeMaterialNodeValues("surface",next));
+    assert.notEqual(next.presetA,next.presetB);
+  }
+});
+
+test("CPU bake keeps independent normal and AO inputs separate", () => {
+  const nodes = [node("s","surface"),node("n","normal"),node("o","output")];
+  const edges = [edge("in","s","height","n","height"),edge("out","n","normal","o","normal"),
+    edge("h","s","height","o","height")];
+  const fallback = "cpu";
+  const first = evaluator.evaluateMaterial({nodes,edges},32,undefined,fallback);
+  assert.equal(first.backend, "cpu");
+  edges[2].sourceHandle = "mask";
+  const second = evaluator.evaluateMaterial({nodes,edges},32,undefined,fallback);
+  assert.equal(second.backend, "cpu");
+  assert.deepEqual(first.normal,second.normal);
+  assert.notDeepEqual(first.ambientOcclusion,second.ambientOcclusion);
+});
+
+test("volume evolves in depth, wraps in XY and replays its seed", () => {
+  const {SIDE, volumeParameters, initialVolume, simulateVolume, sampleVolume} = volumeImport.module;
+  const values = {seed:811,steps:12,sites:17,depth:0,slice:0.5};
+  const params = volumeParameters(values);
+  const initial = initialVolume(params);
+  const evolved = simulateVolume(params);
+  assert.equal(evolved.length,2*SIDE**3);
+  assert.ok(evolved.every((x)=>Number.isFinite(x) && x>=0 && x<=1));
+  assert.deepEqual(evolved,simulateVolume(params));
+  assert.notDeepEqual(evolved,initial);
+  let spread = 0;
+  for(let i=1;i<initial.length;i+=2){
+    if (initial[i]===0 && evolved[i]>0 && (initial[i+2*SIDE**2]>0 || initial[i-2*SIDE**2]>0)) spread++;
+  }
+  assert.ok(spread>0);
+  const slice = () => Array.from({length:256},(_,i)=>sampleVolume(values,(i%16)/16,Math.floor(i/16)/16).alpha);
+  const middle = slice();
+  values.slice=1;
+  assert.notDeepEqual(slice(),middle);
+  values.depth=1;
+  const projection=slice();
+  assert.ok(projection.every((a,i)=>a+0.0001>=middle[i]));
+  for (let i=0;i<16;i++){
+    assert.deepEqual(sampleVolume(values,i/16,0),sampleVolume(values,i/16,1));
+    assert.deepEqual(sampleVolume(values,-.25,i/16),sampleVolume(values,.75,i/16));
+  }
+  values.seed++;
+  assert.notDeepEqual(slice(),projection);
+  values.seed--;
+  assert.deepEqual(slice(),projection);
+});
+
+test("unavailable WebGL falls back to a complete CPU graph with the same maps", () => {
+  const project = {
+    nodes:[node("v","volume",{steps:3}),node("s","stack"),node("b","surface"),node("o","output")],
+    edges:[edge("base","b","layer","s","bottom"),edge("growth","v","layer","s","top"),
+      ...["baseColor","height","roughness","metallic"].map((port)=>edge(port,"s",port,"o",port))],
+  };
+  const expected=evaluator.evaluateMaterial(project,32,undefined,"cpu");
+  const previous=globalThis.OffscreenCanvas;
+  try {
+    globalThis.OffscreenCanvas=class {getContext(){return null;}};
+    assert.throws(()=>evaluator.evaluateMaterial(project,32,undefined,"gpu"),/unavailable/);
+    assert.deepEqual(evaluator.evaluateMaterial(project,32),expected);
+  } finally {
+    if(previous)globalThis.OffscreenCanvas=previous;
+    else delete globalThis.OffscreenCanvas;
   }
 });

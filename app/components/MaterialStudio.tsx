@@ -85,6 +85,7 @@ import {
   importSourceTexture,
   pixelsForChannel,
 } from "../core/texture-generator";
+import { LayerControls } from "./LayerControls";
 import { useMaterialEvaluation } from "../core/use-material-evaluation";
 import {
   NODE_LIBRARY,
@@ -398,6 +399,11 @@ const nodeHelp = [
   { group: "Generators", name: "Voronoi cells", purpose: "Builds tileable cellular distance fields.", uses: "stone cells, scales, hammered metal, dried mud, cracks, or island masks" },
   { group: "Generators", name: "Gradient", purpose: "Builds linear, radial, or angular grayscale falloffs.", uses: "edge fades, directional wear, circular masks, sweeps, or anisotropic color bands" },
   { group: "Generators", name: "Brick", purpose: "Builds a running-bond brick mask with controllable mortar and stagger.", uses: "brick walls, masonry blocks, subway tile, paving, or staggered panels" },
+  { group: "Generators", name: "Volume Growth", purpose: "Evolves a seeded 3D reaction-diffusion field and projects its density.", uses: "porous deposits, growth patterns and exposed internal slices" },
+  { group: "Generators", name: "Surface Mix", purpose: "Morph seeded stone, soil, moss and leaf presets.", uses: "combining ground cover and debris with a repeatable layout" },
+  { group: "Blending", name: "Pack Layer", purpose: "Gathers existing channels into a layer.", uses: "stacking a custom or image-based material" },
+  { group: "Blending", name: "Stack Layers", purpose: "Composites two layers using height and coverage.", uses: "placing debris above soil and keeping stones visible through moss" },
+  { group: "Generators", name: "Layered Gravel", purpose: "Mixes seeded stone beds with matching color, height, roughness and a stone mask.", uses: "riverbeds, garden paths, slate chips, or masking dirt between stones" },
   { group: "Filters", name: "Levels", purpose: "Remaps black, midpoint, and white values.", uses: "tightening masks, lifting shadows, crushing highlights, or controlling pattern coverage" },
   { group: "Filters", name: "Color ramp", purpose: "Maps grayscale values between two colors.", uses: "turning noise into stone, terrain, rust, painted variation, or two-tone patterns" },
   { group: "Filters", name: "Invert", purpose: "Reverses color or grayscale while preserving alpha.", uses: "switching cracks to stones, mortar to bricks, cavities to peaks, or black/white masks" },
@@ -591,6 +597,7 @@ function NodeInspector({ node }: { node: MaterialGraphNode | null }) {
         </span>
       </div>
 
+      {definition.outputs.some((port) => port.type === "layer") && <LayerControls node={node} />}
       {definition.parameters.map((parameter) =>
         parameter.control === "color" ? (
           <label className="color-field" key={parameter.key}>
@@ -1736,7 +1743,7 @@ function StudioWorkspace() {
       </section>
 
       <footer className="studio-statusbar">
-        <span><span className="status-dot" /> {rendererLabel}</span>
+        <span><span className="status-dot" /> {evaluation.backend ? (evaluation.backend === "gpu" ? "GPU graph · WebGL2" : "CPU graph") : rendererLabel}</span>
         <span>Metallic / roughness · Linear workflow</span>
         <span><ShieldCheck size={12} /> Local-only session</span>
       </footer>

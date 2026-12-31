@@ -118,15 +118,18 @@ function useGraphMaterialEvaluation(
         textureInputs,
       );
 
+    // Keep completed workers warm so slider changes reuse linked shaders.
+    // Cancel an in-flight bake on cleanup to avoid queuing obsolete graphs.
+    let pendingBake = false;
     const evaluateInWorker = () => {
-      terminateWorker();
-      const worker = new Worker(
+      const worker = workerRef.current ?? new Worker(
         browserWorkerUrl(
           new URL("../workers/graph-evaluation.worker.ts", import.meta.url),
         ),
         { type: "module", name: "forge-graph-evaluation" },
       );
       workerRef.current = worker;
+      pendingBake = true;
       return new Promise<MaterialEvaluation>((resolve, reject) => {
         worker.onmessage = (
           event: MessageEvent<GraphEvaluationWorkerResponse>,
@@ -151,10 +154,9 @@ function useGraphMaterialEvaluation(
         };
         worker.postMessage(request);
       }).finally(() => {
-        if (workerRef.current === worker) {
-          worker.terminate();
-          workerRef.current = null;
-        }
+        pendingBake = false;
+        worker.onmessage = null;
+        worker.onerror = null;
       });
     };
 
@@ -169,6 +171,7 @@ function useGraphMaterialEvaluation(
         const request = canUseWorker
           ? Promise.resolve().then(evaluateInWorker).catch((reason) => {
               if (!isCurrent()) throw reason;
+              terminateWorker();
               workerDisabledRef.current = true;
               return evaluateOnMainThread();
             })
@@ -198,7 +201,7 @@ function useGraphMaterialEvaluation(
       active = false;
       window.cancelAnimationFrame(frame);
       window.clearTimeout(timer);
-      terminateWorker();
+      if (pendingBake) terminateWorker();
     };
   }, [enabled, project.edges, project.nodes, size, textureInputs]);
 
