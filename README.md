@@ -10,8 +10,11 @@ Build tileable materials for physically based rendering (PBR) from a procedural 
 
 ## Get started
 
-> [!NOTE]
-> **Use the main branch for the features shown here.** The [Windows v0.1.0 release](https://github.com/kizergraphics/Material-Maker/releases/tag/v0.1.0) predates Surface Mix, Volume Growth, and GPU graph baking.
+**[Download Forge Material Studio v1.1.0 for Windows x64](https://github.com/kizergraphics/Material-Maker/releases/download/v1.1.0/Forge-Material-Studio-v1.1.0-Windows-x64.zip)** · [Release notes and checksums](https://github.com/kizergraphics/Material-Maker/releases/tag/v1.1.0)
+
+Install [Node.js 22.13 or newer](https://nodejs.org/) and the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0). You'll also need Edge or Chrome. Extract the entire ZIP into a new folder and open `Material Maker.exe` from there. The first launch needs internet access to install dependencies and can take several minutes.
+
+### Run from source
 
 Install [Node.js 22.13 or newer](https://nodejs.org/), then run these commands in a terminal.
 
