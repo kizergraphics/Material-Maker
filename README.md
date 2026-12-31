@@ -1,124 +1,124 @@
 # Forge Material Studio
 
-<p align="center">
-  <img src="public/og.png" alt="Forge Material Studio — procedural PBR, local-first" width="100%">
-</p>
+Build tileable materials for physically based rendering (PBR) from a procedural graph, a single image, or both. Mix surfaces, grow patterns in 3D, and inspect the result on a live model. **Your images and projects stay on your computer.**
 
-Forge Material Studio is a local-first procedural PBR material authoring tool. Build materials with a typed node graph, generate a six-map PBR set from an image, inspect the result in a live Babylon.js preview, and export portable `.mmpack` packages—all without uploading source images or projects.
+[Get started](#get-started) · [Build a material](#build-a-forest-floor) · [Volume Growth](#volume-growth) · [Map Lab](#map-lab) · [Windows launcher](#windows-launcher) · [MIT license](LICENSE)
 
-The application runs on your own computer. It has no account system, telemetry, material upload service, D1 database, or R2 bucket.
+![Three stages of the same tile, starting with mossy earth, adding river pebbles, then scattering orange leaves](docs/images/layer-stack.png)
 
-## Download and try it
+*One graph, three stages. Loose earth and moss form the base. Pebbles rise through the soil, and fallen leaves settle between them.*
 
-The Windows release includes `Material Maker.exe` and the project files it needs. Download the latest `Forge-Material-Studio-*-Windows-x64.zip` from [GitHub Releases](https://github.com/kizergraphics/Material-Maker/releases/latest), extract the entire folder, and keep the executable beside the project files.
+## Get started
 
-The launcher requires [Node.js 22.13 or newer](https://nodejs.org/), the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0), and Microsoft Edge or Google Chrome. On first launch it installs the locked npm dependencies and creates a local production build.
+> [!NOTE]
+> **Use the main branch for the features shown here.** The [Windows v0.1.0 release](https://github.com/kizergraphics/Material-Maker/releases/tag/v0.1.0) predates Surface Mix, Volume Growth, and GPU graph baking.
 
-> [!IMPORTANT]
-> `Material Maker.exe` is an unsigned, open-source launcher built directly from [`launcher/Program.cs`](launcher/Program.cs). Windows may display a SmartScreen warning because the file has no commercial code-signing certificate. The launcher contains no known malicious behavior: it starts Forge only on your computer, does not upload projects or textures, installs no background service, and stops its local processes when its window closes. Verify the accompanying `SHA256SUMS.txt` checksum before running it.
-
-### Run from source
-
-1. Select **Code → Download ZIP** on GitHub and extract the folder.
-2. Install Node.js 22.13 or newer.
-3. Open a terminal in the extracted folder and run:
+Install [Node.js 22.13 or newer](https://nodejs.org/), then run these commands in a terminal.
 
 ```bash
-npm install
+git clone https://github.com/kizergraphics/Material-Maker.git
+cd Material-Maker
+npm ci
 npm run dev
 ```
 
-Open `http://localhost:3000` for the studio or `http://localhost:3000/viewer` for the package viewer. Everything remains on the local device.
+Prefer to skip Git? [Download the source ZIP](https://github.com/kizergraphics/Material-Maker/archive/refs/heads/main.zip), extract it, and run the last two commands inside the extracted folder.
 
-## What you can do
+Open [Forge Studio](http://localhost:3000) and choose **Create new material**. If you already have a `.mmpack`, open it in the [standalone viewer](http://localhost:3000/viewer).
 
-- Build tileable materials with cloud noise, checker, Voronoi, gradient, brick, color-ramp, threshold, transform, math, blend, masked-blend, channel, and normal nodes.
-- Turn a PNG, JPEG, or WebP albedo into editable base-color, height, normal, roughness, metallic, and ambient-occlusion maps.
-- Preview materials on a sphere, cube, plane, or production-style model with beauty and individual-channel inspection.
-- Work at 512, 1024, or 2048 pixels while preserving the source aspect ratio.
-- Save projects in IndexedDB with recovery, generated-map caching, undo/redo, and keyboard save shortcuts.
-- Export individual PNG maps or a validated `.mmpack` containing baked maps, the source graph, manifest, and export report.
-- Open `.mmpack` files in the standalone viewer entirely in browser memory.
+## Build a forest floor
 
-### Build a layered material
+1. **Mix the soil.** In **Graph**, add **Surface Mix**. Choose **Loose earth** and **Moss**, set **Mix** to `0.35`, and set **Cells per tile** to `22`. Click **Use as output** to wire the material and derive normals and ambient occlusion from height.
+2. **Add pebbles.** Select the soil node and click **Stack above**. On the new Surface Mix node, set **Preset A** to **River pebbles**, **Mix** to `0`, **Seed** to `234`, and **Coverage** to `0.72`.
+3. **Scatter leaves.** Select **Stack Layers** so the next layer covers the whole result. Click **Stack above** again. Choose **Autumn leaves**, set **Seed** to `179`, **Cells per tile** to `9`, and **Coverage** to `0.61`.
+4. **Adjust the overlap.** Select the newest **Stack Layers** node. Try a **Height offset** of `0.28` to lift the leaves over more stones. Lower **Opacity** to zero to inspect the layers underneath.
 
-1. In Graph, add **Surface Mix** and choose two presets. Try Loose earth and Moss at Mix 0.35. The slider changes the shape, color, relief, and roughness of the same seeded arrangement. **Swap A/B** reverses the controls and preserves the appearance.
-2. Click **Use as output** to connect color, height, roughness, metallic, and a Normal from height node. This replaces existing output connections after confirmation and derives AO from height. Undo restores the previous graph.
-3. Click **Stack above** to insert a Surface Mix and Stack Layers into the selected branch. Its outgoing wires now use the composite. Set the new surface to Autumn leaves, then adjust coverage and seed. Select Stack Layers to adjust height offset, edge softness, and opacity.
-4. To add another layer over the full result, select the compositor and click **Stack above**. To work on just one branch, select that branch instead.
+The green square **Layer** ports carry base color, height, roughness, metallic, and a mask on one wire. **Pack Layer** brings existing graph channels into a stack. Connect a **Mask override** to control where the top surface appears.
 
-The green square Layer ports carry color, height, roughness, metallic, and mask. Connect existing graph channels to **Pack Layer** to use them in a stack. Its mask defaults to full coverage. Stack Layers uses the top mask unless a scalar mask override is connected. A higher bottom surface can occlude the top. Increase the height offset to lift it or set opacity to zero to inspect the bottom.
+### Find a variation you like
 
-**Save mix** stores the selected generator settings in this browser. Open Saved mixes to recall or remove them. **Explore** scores 48 variations using a local similarity model trained from the saved settings for that generator. Without saved mixes it varies the current settings. Next seed changes placements only. Project files and packages store active parameters and links independently of the local favorites list.
+![River pebbles, an equal mix, and slate chips with the same placement seed](docs/images/gravel-mix.png)
 
-### Simulate a volume
+*River pebbles → 50% mix → Slate chips. The stones keep their centers as their shape, relief, color, and roughness change.*
 
-Add **Volume Growth** in Graph and select **Use as output**, or connect its Layer to Stack Layers. The generator runs a Gray–Scott reaction–diffusion simulation in a 48 × 48 × 48 grid. Two concentrations evolve through all six neighboring faces of each voxel. The field repeats in X and Y and has closed Z boundaries.
+**Surface Mix** offers seven presets. **Layered Gravel** focuses on River pebbles, Slate chips, and Sandstone. Set **Stone coverage** to zero to isolate the ground.
 
-- Seed and Growth sites place the initial concentrations. Simulation steps controls how long they evolve, up to 160 steps. Feed and Removal change the reaction rates.
-- Set View depth to zero and move Cut plane to inspect individual slices. Increase View depth to integrate more slices toward the back. Density changes opacity. The mask records accumulated coverage and height records the opacity-weighted depth of the growth.
-- The simulation is deterministic for a given set of controls and backend. Changing projection or colors reuses the solved field. Baking at higher resolution adds output pixels while keeping the same voxel grid.
+| Control | What changes |
+| --- | --- |
+| **Mix** | Interpolates between preset parameters while keeping the seeded layout. |
+| **Swap A/B** | Reverses the slider direction and preserves the current appearance. |
+| **Next seed** | Rearranges the elements while keeping your settings. |
+| **Save mix** | Saves a named recipe in this browser for later use. |
+| **Explore** | Ranks 48 variations using your saved mixes for that generator. With no saved mixes, it varies the current settings. |
 
-The volume is projected to material channels before stacking. Surface Mix and Layered Gravel keep their existing projected shapes. The project format remains version 4. Older builds need an update to edit projects containing the new node kinds.
+## Volume Growth
 
-### Graph acceleration and fallback
+![Two cross-sections at different depths and a shaded projection of the same green growth pattern](docs/images/volume-growth.png)
 
-The studio status bar shows **GPU graph · WebGL2** or **CPU graph** for the current graph preview. Forge compiles reachable graph branches, including image maps and transformed samples, into shaders. It runs the volume solver in alternating floating-point textures and calculates wrapped normals and AO in a second pass. The CPU prepares seeds and cell placements, uploads inputs, and packs the resulting pixels for export.
+*Left and center show slices through the same volume. The right panel combines the visible depths into a material.*
 
-WebGL2 acceleration requires OffscreenCanvas and floating-point render targets. Incomplete graphs, unsupported hardware, excessive shader or texture requirements, and GPU failures use the CPU evaluator. GPU floating-point rounding can differ, especially near hard thresholds. The image-to-map preprocessing pipeline runs separately.
+Add **Volume Growth** and click **Use as output**, or wire its **Layer** port into a stack. The node simulates Gray–Scott reaction–diffusion on a 48 × 48 × 48 grid that wraps across the tile edges.
 
-For an optional browser parity test, install playwright-core locally, set `FORGE_GPU_TEST=1`, and run `node --test tests/graph-gpu.test.mjs`. Set `FORGE_BROWSER` to the installed Chromium channel if using a browser other than Edge. This check forces the GPU path and compares all six maps to CPU output.
+- **Growth sites** and **Seed** place the starting clusters. **Simulation steps**, **Feed**, and **Removal** control how the pattern develops.
+- Set **View depth** to zero and move **Cut plane** to inspect a single slice. Increase **View depth** to combine slices, then adjust **Density** to change how much shows through.
+- The node projects the volume into material channels before stacking. A larger export adds texture pixels while keeping the same simulation grid.
 
-### Try Layered Gravel
+<details>
+<summary>See Volume Growth in the editor</summary>
 
-Add **Layered Gravel** from Generators. Choose River pebbles, Slate chips, or Sandstone for A and B. Mix changes the stone shapes, relief, palette, and roughness while keeping the same stone centers. Change Seed for a new arrangement. Set Stone coverage to zero to isolate the ground.
+![Volume Growth wired to the material output and a Normal from height node, with its live preview and controls](docs/images/volume-editor.png)
 
-Connect Base color, Height, and Roughness to their matching material outputs. Also route Height through **Normal from height** to Normal. Leave AO unconnected to derive it from height. The Stone mask is white on stones and black on exposed ground, so you can use it in a masked blend.
+</details>
 
-## Screenshots
+## Map Lab
 
-### Image-to-material Map Lab
+Choose **Add albedo texture** and open a PNG, JPEG, or WebP. Forge generates **base color, height, normal, roughness, metallic, and ambient occlusion**. Metallic starts at zero because color alone cannot reliably identify metal.
 
-![Six generated PBR texture maps and a live material preview](docs/images/map-lab.png)
+Select a map to tune it, download individual PNGs, or choose **Send maps to graph** to add procedural layers. Image exports preserve the source aspect ratio.
 
-### Procedural node graph
+[Map Lab screenshot](docs/images/map-lab.png) · [Generated maps in Graph](docs/images/node-graph.png) · [Package viewer](docs/images/material-viewer.png)
 
-![Generated maps connected to the PBR material output in the node editor](docs/images/node-graph.png)
+## Preview, save, and share
 
-### Local package viewer
+Inspect the full material or individual channels on the original model, a cube, a plane, or the Unity Inspector sphere. Switch between model UVs and tri-planar projection, then increase tiling to check seams.
 
-![A marble material displayed in the local package viewer](docs/images/material-viewer.png)
+**Save to Library** keeps the project in this browser. **Bake & export** creates a portable `.mmpack` with baked maps, the editable graph, a manifest, and an export report. Export a package before changing browsers or clearing local storage. Saved mix collections stay in the original browser.
 
-## Generate maps from an image
-
-1. Choose **Add albedo texture** in the Library, or select **Map Lab** in the project toolbar.
-2. Open a PNG, JPEG, or WebP file. Forge generates an editable six-map material set in the browser.
-3. Select a map card or preview channel to tune it independently. Metallic defaults to a dielectric value because metal cannot be identified reliably from color alone.
-4. Choose **Send maps to graph** to continue procedurally, download individual PNGs, or select **Bake & export** to create an `.mmpack`.
-
-The **Unity Inspector sphere** preview uses the `sphere` mesh from `Previews/PreviewMaterials.fbx` in Unity 6000.3.18f1, loaded through the [Unity Material Inspector’s editor resource path](https://github.com/Unity-Technologies/UnityCsReference/blob/master/Editor/Mono/Inspector/MaterialEditor.cs#L2382-L2396).
+The project format remains at version 4. Existing graphs still open. Use a current build to edit packages that contain the new nodes.
 
 ## Windows launcher
 
-The local Windows launcher installs dependencies, creates an optimized build when project files change, and opens Forge in a dedicated browser window. Closing that window also stops the local service.
-
-`Material Maker.exe` is intentionally excluded from source control and distributed as a versioned GitHub Release asset instead. To build it locally, install the .NET 8 SDK and run:
+To build the current desktop launcher, install the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) alongside Node.js. Run this command in PowerShell from the repository root.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\launcher\build-launcher.ps1
+.\launcher\build-launcher.ps1
 ```
 
-Keep the generated `Material Maker.exe` in the project root.
+Keep `Material Maker.exe` beside the project files. The [launcher](launcher/Program.cs) checks dependencies, rebuilds changed files, and opens Forge in a dedicated Edge or Chrome window. Closing that window stops the local service.
 
-## Development and validation
+The executable is unsigned and excluded from source control. For a [packaged Windows release](https://github.com/kizergraphics/Material-Maker/releases), verify the ZIP against its `SHA256SUMS.txt`, extract the entire folder, and install the .NET 8 Desktop Runtime if needed.
+
+## GPU baking and CPU fallback
+
+The status bar shows **GPU graph · WebGL2** or **CPU graph** for the current graph preview. Forge compiles connected graph branches into shaders, including transformed samples and image maps. It reuses compiled shaders and solved volumes as you edit.
+
+GPU baking requires WebGL2, OffscreenCanvas, and floating-point render targets. When those are unavailable, a graph exceeds device limits, or a GPU pass fails, Forge evaluates the graph on the CPU. Rounding can differ near sharp thresholds. Map Lab processes source images separately.
+
+<details>
+<summary>Development and validation</summary>
 
 ```bash
-npm install
 npm run lint
-npm test
 npx tsc --noEmit
+npm test
 ```
 
-## License
+For the optional [WebGL2 parity test](tests/graph-gpu.test.mjs), install `playwright-core` locally and set `FORGE_GPU_TEST=1`. Run `node --test tests/graph-gpu.test.mjs` to compare all six GPU maps with CPU output. The test uses Edge by default. Set `FORGE_BROWSER` to another installed Chromium channel if needed.
 
-Forge Material Studio is free and open-source software released under the [MIT License](LICENSE). You may use, copy, modify, and distribute it, including commercially, provided the copyright and license notice remain with the software.
+</details>
+
+## Credits and license
+
+The Unity Inspector sphere comes from the `sphere` mesh in Unity 6000.3.18f1's `Previews/PreviewMaterials.fbx`. See the [Unity Material Inspector resource path](https://github.com/Unity-Technologies/UnityCsReference/blob/master/Editor/Mono/Inspector/MaterialEditor.cs#L2382-L2396).
+
+Forge Material Studio is available under the [MIT License](LICENSE).
