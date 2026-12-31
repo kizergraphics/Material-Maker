@@ -2,7 +2,7 @@
 
 Build tileable materials for physically based rendering (PBR) from a procedural graph, a single image, or both. Mix surfaces, grow patterns in 3D, and inspect the result on a live model. **Your images and projects stay on your computer.**
 
-[Get started](#get-started) · [Build a material](#build-a-forest-floor) · [Volume Growth](#volume-growth) · [Map Lab](#map-lab) · [Windows launcher](#windows-launcher) · [MIT license](LICENSE)
+[Get started](#get-started) · [Map Lab](#map-lab) · [Graph](#edit-generated-maps-in-graph) · [Viewer](#preview-save-and-share) · [Layering](#build-a-forest-floor) · [Volume Growth](#volume-growth) · [Windows launcher](#windows-launcher)
 
 ![Three stages of the same tile, starting with mossy earth, adding river pebbles, then scattering orange leaves](docs/images/layer-stack.png)
 
@@ -25,6 +25,32 @@ npm run dev
 Prefer to skip Git? [Download the source ZIP](https://github.com/kizergraphics/Material-Maker/archive/refs/heads/main.zip), extract it, and run the last two commands inside the extracted folder.
 
 Open [Forge Studio](http://localhost:3000) and choose **Create new material**. If you already have a `.mmpack`, open it in the [standalone viewer](http://localhost:3000/viewer).
+
+## Map Lab
+
+Choose **Add albedo texture** and open a PNG, JPEG, or WebP. Forge generates **base color, height, normal, roughness, metallic, and ambient occlusion**. Metallic starts at zero because color alone cannot reliably identify metal.
+
+![Map Lab showing six maps generated from a white and gold marble image, with the material preview on the right](docs/images/map-lab.png)
+
+Select a map to tune it or download it as a PNG. Image exports preserve the source aspect ratio.
+
+### Edit generated maps in Graph
+
+Choose **Send maps to graph** to edit each channel independently. For example, insert a **Levels** node between the roughness map and the PBR material output to adjust reflections without changing the marble's color.
+
+![Marble base color, normal, roughness, and ambient occlusion connected to the PBR output, with height and metallic disabled](docs/images/node-graph.png)
+
+## Preview, save, and share
+
+Inspect the full material or individual channels on the original model, a cube, a plane, or the Unity Inspector sphere. Switch between model UVs and tri-planar projection, then increase tiling to check seams.
+
+![Standalone package viewer displaying the marble material on a sphere above a reflective floor, with channel controls and a local library](docs/images/material-viewer.png)
+
+*The same marble material in the standalone viewer. Select a channel on the left to inspect it on the model.*
+
+**Save to Library** keeps the project in this browser. **Bake & export** creates a portable `.mmpack` with baked maps, the editable graph, a manifest, and an export report. Export a package before changing browsers or clearing local storage. Saved mix collections stay in the original browser.
+
+The project format remains at version 4. Existing graphs still open. Use a current build to edit packages that contain the new nodes.
 
 ## Build a forest floor
 
@@ -69,22 +95,6 @@ Add **Volume Growth** and click **Use as output**, or wire its **Layer** port in
 ![Volume Growth wired to the material output and a Normal from height node, with its live preview and controls](docs/images/volume-editor.png)
 
 </details>
-
-## Map Lab
-
-Choose **Add albedo texture** and open a PNG, JPEG, or WebP. Forge generates **base color, height, normal, roughness, metallic, and ambient occlusion**. Metallic starts at zero because color alone cannot reliably identify metal.
-
-Select a map to tune it, download individual PNGs, or choose **Send maps to graph** to add procedural layers. Image exports preserve the source aspect ratio.
-
-[Map Lab screenshot](docs/images/map-lab.png) · [Generated maps in Graph](docs/images/node-graph.png) · [Package viewer](docs/images/material-viewer.png)
-
-## Preview, save, and share
-
-Inspect the full material or individual channels on the original model, a cube, a plane, or the Unity Inspector sphere. Switch between model UVs and tri-planar projection, then increase tiling to check seams.
-
-**Save to Library** keeps the project in this browser. **Bake & export** creates a portable `.mmpack` with baked maps, the editable graph, a manifest, and an export report. Export a package before changing browsers or clearing local storage. Saved mix collections stay in the original browser.
-
-The project format remains at version 4. Existing graphs still open. Use a current build to edit packages that contain the new nodes.
 
 ## Windows launcher
 
